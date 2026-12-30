@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "product": "cs2",
+  "app_id": 730,
+  "build": 27459479,
+  "patch_version": "1.42.0.2",
+  "client_version": 2000955,
+  "server_version": 2000955,
+  "source_revision": 11349698,
+  "version_date": "2026-12-16",
+  "version_time": "17:15:24",
+  "recorded_at": "2026-12-29",
+  "files": [
+    {
+      "logical": "cs2.exe",
+      "path": "bin/win64/cs2.exe",
+      "size": 2968216,
+      "sha256": "3020e5ee5d625bebb971e7a853acf9bc3c70f77ade540ffc2a04ee2669280ba2"
+    },
+    {
+      "logical": "client.dll",
+      "path": "csgo/bin/win64/client.dll",
+      "size": 39175832,
+      "sha256": "edbc26e5cc465fd161cd5cd6f83c2ad2e6b549adc82b198431d2df671108c1df"
+    },
+    {
+      "logical": "engine2.dll",
+      "path": "bin/win64/engine2.dll",
+      "size": 7457944,
+      "sha256": "59de55b55ab138f7a24e0338fda0747626ac74ed43dd9c06ebc5893ae782bac2"
+    },
+    {
+      "logical": "steam.inf",
+      "path": "csgo/steam.inf",
+      "size": 190,
+      "sha256": "8abb6b2805eca8191215a3bcaf7726578a41b68080d64d3f9d2a884ffceb2c4b"
+    }
+  ],
+  "steam_inf": {
+    "ClientVersion": "2000955",
+    "ServerVersion": "2000955",
+    "PatchVersion": "1.42.0.2",
+    "ProductName": "cs2",
+    "appID": "730",
+    "ServerAppID": "2347773",
+    "SourceRevision": "11349698",
+    "VersionDate": "Dec 16 2026",
+    "VersionTime": "17:15:24"
+  },
+  "manifest": {
+    "path": "steamapps/appmanifest_730.acf",
+    "buildid": "27459479",
+    "target_build_id": "27459479",
+    "last_updated_unix": 1798588338,
+    "update_result": 0
+  },
+  "notes": [
+    "hashes calculados da instalacao local do Steam em 2026-12-29",
+    "buildid conferido contra steamapps/appmanifest_730.acf (buildid/TargetBuildID)",
+    "dwBuildNumber nao existe em disco (0 hits do dword 27459479 em client.dll/engine2.dll): e global de runtime, validado no gate em memoria"
+  ]
+}

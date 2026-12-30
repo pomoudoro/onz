@@ -1,0 +1,53 @@
+cmake_minimum_required(VERSION 3.25)
+
+project(onz VERSION 0.1.0 LANGUAGES CXX)
+
+if(NOT MSVC)
+  message(FATAL_ERROR "ONZ core exige MSVC x64 (cl.exe). Rode tools/devshell.ps1 antes do cmake.")
+endif()
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+if(NOT CMAKE_MSVC_RUNTIME_LIBRARY)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
+add_executable(onz-core
+  src/core/main.cpp
+)
+
+target_include_directories(onz-core PRIVATE
+  src
+  third_party
+)
+
+target_compile_definitions(onz-core PRIVATE
+  WIN32_LEAN_AND_MEAN
+  NOMINMAX
+  UNICODE
+  _UNICODE
+  ONZ_VERSION="${PROJECT_VERSION}"
+)
+
+target_compile_options(onz-core PRIVATE
+  /W4
+  /permissive-
+  /utf-8
+  /Zc:__cplusplus
+  /EHsc
+)
+
+target_link_libraries(onz-core PRIVATE
+  psapi
+  bcrypt
+  user32
+)
+
+set_target_properties(onz-core PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+)

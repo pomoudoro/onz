@@ -1,0 +1,25 @@
+# build outputs
+/build/
+/out/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.exe
+
+# tooling caches
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# local/runtime
+/config/local.json
+/logs/
+*.log
+
+# editors
+.vs/
+.vscode/
+.idea/
+*.user
