@@ -1,4 +1,5 @@
 #include "core/common.hpp"
+#include "core/entities/entities.hpp"
 #include "core/gate/gate.hpp"
 #include "core/mem/mem.hpp"
 #include "core/offsets/offsets.hpp"
@@ -231,73 +232,33 @@ SmokeResult run_smoke(const Attachment& a, const Args& args) {
 
     // [4] entity list em chunks: sistema em dwEntityList; chunks em +0x10 (64 x ptr);
     // descritor CEntityIdentity = chunk + slot*0x70; +0 = CEntityInstance*.
-    struct PawnSnap {
-        uintptr_t entity = 0;
-        int health = 0;
-        int team = 0;
-        int life_state = 0;
-        bool has_origin = false;
-        float x = 0.0f, y = 0.0f, z = 0.0f;
-    };
-    std::vector<PawnSnap> pawns;
+    EntityReader entities(reader, off, client);
+    std::string entity_offsets_err;
+    const bool entity_offsets_ok = entities.offsets_ok(&entity_offsets_err);
+    std::vector<PawnEntity> pawns;  // pawns com health 1..100 e team 2|3 (para o passo 5)
     {
         bool found = false;
         std::string detail = "entity list nula";
-        const auto list = reader.read_pointer(client + off.global_offset("dwEntityList"));
-        const uint32_t hp_off = off.field_offset("C_BaseEntity.m_iHealth");
-        const uint32_t team_off = off.field_offset("C_BaseEntity.m_iTeamNum");
-        const uint32_t life_off = off.field_offset("C_BaseEntity.m_lifeState");
-        const uint32_t scene_off = off.field_offset("C_BaseEntity.m_pGameSceneNode");
-        const uint32_t origin_off = off.field_offset("CGameSceneNode.m_vecAbsOrigin");
-        if (list && *list >= UsermodeReader::kMinAddress && hp_off != Offsets::kMissing &&
-            team_off != Offsets::kMissing) {
-            int chunks_used = 0;
+        if (!entity_offsets_ok) {
+            detail = "offsets de entidade incompletos: " + entity_offsets_err;
+        } else {
+            const auto walk = entities.walk_all();
             int first_index = -1;
-            for (uint32_t ci = 0; ci < 64; ++ci) {
-                const auto chunk = reader.read_pointer(*list + 0x10 + static_cast<uintptr_t>(ci) * sizeof(uintptr_t));
-                if (!chunk || *chunk < UsermodeReader::kMinAddress) continue;
-                ++chunks_used;
-                for (uint32_t slot = 0; slot < 512; ++slot) {
-                    const auto entity =
-                        reader.read_pointer(*chunk + static_cast<uintptr_t>(slot) * 0x70);
-                    if (!entity || *entity < UsermodeReader::kMinAddress) continue;
-                    const auto hp = reader.read<int32_t>(*entity + hp_off);
-                    if (!hp || *hp < 1 || *hp > 100) continue;
-                    const auto team = reader.read<uint8_t>(*entity + team_off);
-                    if (!team || (*team != 2 && *team != 3)) continue;
-                    PawnSnap snap;
-                    snap.entity = *entity;
-                    snap.health = *hp;
-                    snap.team = *team;
-                    if (life_off != Offsets::kMissing) {
-                        if (const auto life = reader.read<uint8_t>(*entity + life_off)) snap.life_state = *life;
-                    }
-                    if (scene_off != Offsets::kMissing && origin_off != Offsets::kMissing) {
-                        if (const auto scene = reader.read_pointer(*entity + scene_off)) {
-                            struct Vec3 {
-                                float x, y, z;
-                            };
-                            if (const auto o = reader.read<Vec3>(*scene + origin_off)) {
-                                if (std::isfinite(o->x) && std::isfinite(o->y) && std::isfinite(o->z)) {
-                                    snap.has_origin = true;
-                                    snap.x = o->x;
-                                    snap.y = o->y;
-                                    snap.z = o->z;
-                                }
-                            }
-                        }
-                    }
-                    if (first_index < 0) first_index = static_cast<int>(ci * 512 + slot);
-                    pawns.push_back(snap);
-                }
+            for (const auto& entry : walk.entries) {
+                auto p = entities.read_pawn(entry.entity, 0, static_cast<int>(entry.index),
+                                            local_ok ? *pawn : 0, local_ok ? *ctrl : 0);
+                if (!p || p->health < 1 || p->health > 100) continue;
+                if (first_index < 0) first_index = static_cast<int>(entry.index);
+                pawns.push_back(std::move(*p));
             }
             found = !pawns.empty();
             if (found) {
                 const auto& p = pawns.front();
                 detail = fmt("pawns=%zu chunks=%d primeiro=index %d health=%d team=%d lifeState=%d", pawns.size(),
-                             chunks_used, first_index, p.health, p.team, p.life_state);
+                             walk.chunks_used, first_index, p.health, p.team, p.life_state);
             } else {
-                detail = fmt("nenhum pawn com health 1..100 e team 2|3 (chunks usados=%d)", chunks_used);
+                detail = fmt("nenhum pawn com health 1..100 e team 2|3 (chunks usados=%d, entidades=%d)",
+                             walk.chunks_used, walk.entities);
             }
         }
         r.pass[4] = found;
@@ -328,7 +289,7 @@ SmokeResult run_smoke(const Attachment& a, const Args& args) {
                 std::string sample;
                 for (const auto& p : pawns) {
                     if (!p.has_origin) continue;
-                    const float x = p.x, y = p.y, z = p.z + 64.0f;
+                    const float x = p.origin.x, y = p.origin.y, z = p.origin.z + 64.0f;
                     const float cx = (*m)[0] * x + (*m)[1] * y + (*m)[2] * z + (*m)[3];
                     const float cy = (*m)[4] * x + (*m)[5] * y + (*m)[6] * z + (*m)[7];
                     const float cw = (*m)[12] * x + (*m)[13] * y + (*m)[14] * z + (*m)[15];
@@ -339,8 +300,8 @@ SmokeResult run_smoke(const Attachment& a, const Args& args) {
                     if (sx >= 0.0f && sx <= static_cast<float>(*w) && sy >= 0.0f && sy <= static_cast<float>(*h)) {
                         ++on_screen;
                         if (sample.empty()) {
-                            sample = fmt("ex: pawn=(%.1f, %.1f, %.1f) tela=(%.1f, %.1f) cw=%.1f", p.x, p.y, p.z + 64.0f,
-                                         sx, sy, cw);
+                            sample = fmt("ex: pawn=(%.1f, %.1f, %.1f) tela=(%.1f, %.1f) cw=%.1f", p.origin.x,
+                                         p.origin.y, p.origin.z + 64.0f, sx, sy, cw);
                         }
                     }
                 }
@@ -360,19 +321,40 @@ SmokeResult run_smoke(const Attachment& a, const Args& args) {
         if (!ok) r.failed = true;
     }
 
-    // [6] team do pawn local 2 ou 3
+    // [6] jogadores via controllers 1..64 -> m_hPlayerPawn; team do pawn local 2 ou 3
     {
         bool ok = false;
-        std::string detail = "pawn local invalido";
-        const uint32_t team_off = off.field_offset("C_BaseEntity.m_iTeamNum");
-        if (local_ok && team_off != Offsets::kMissing) {
-            const auto team = reader.read<uint8_t>(*pawn + team_off);
-            if (team) {
-                ok = *team == 2 || *team == 3;
-                detail = fmt("team=%u", static_cast<unsigned>(*team));
-            } else {
-                detail = "m_iTeamNum ilegivel";
+        std::string detail = "scan de jogadores indisponivel";
+        EntitySnapshot snap;
+        if (!entity_offsets_ok) {
+            detail = "offsets de entidade incompletos: " + entity_offsets_err;
+        } else if (!entities.scan_players(snap)) {
+            detail = "entity system nulo/ilegivel";
+        } else if (const PawnEntity* local = snap.local()) {
+            int allies = 0;
+            int enemies = 0;
+            int spotted_enemies = 0;
+            int alive = 0;
+            for (const auto& p : snap.players) {
+                if (!p.alive) continue;
+                ++alive;
+                if (p.is_local) continue;
+                if (p.team == local->team) {
+                    ++allies;
+                } else {
+                    ++enemies;
+                    if (p.spotted) ++spotted_enemies;
+                }
             }
+            ok = (local->team == 2 || local->team == 3) && snap.players.size() >= 2;
+            detail = fmt("team=%u local_hp=%d local_vivo=%s players=%zu vivos=%d aliados=%d inimigos=%d "
+                         "spotted_inimigos=%d (controllers 1..64 -> m_hPlayerPawn)",
+                         static_cast<unsigned>(local->team), local->health, local->alive ? "sim" : "nao",
+                         snap.players.size(), alive, allies, enemies, spotted_enemies);
+        } else {
+            detail = fmt("pawn local nao resolvido no scan de controllers (players=%zu, controller=0x%llX, pawn=0x%llX)",
+                         snap.players.size(), static_cast<unsigned long long>(snap.local_controller),
+                         static_cast<unsigned long long>(snap.local_pawn));
         }
         r.pass[6] = ok;
         r.detail[6] = detail;

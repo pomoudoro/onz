@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "build": 27459479,
-  "note": "Campos de schema usados pelo onz-core. Fonte: schema da build 27459479 (CS2OpenDev) + entradas manuais marcadas. Valores de campo nao sao derivaveis por pattern em disco; o smoke test em runtime (S1.4) confirma a cadeia.",
+  "note": "Campos de schema usados pelo onz-core. Fonte: schema da build 27459479 (CS2OpenDev) + entradas manuais confirmadas em runtime. Campos de classes server.dll (controller) e CGameSceneNode nao batem byte a byte com o layout cliente; os usados pelo core foram verificados em runtime em 2026-12-29 (partida offline com bots) e entram como manual. Campos de EntitySpottedState_t sao relativos ao inicio da struct (somar C_CSPlayerPawn.m_entitySpottedState).",
   "source": {
     "name": "CS2OpenDev schema tracker (cs2_schema.json)",
     "url": "https://cs2opendev.github.io/CS2OpenDev-Docs/generated/downstream-codegen-schemas/cs2_schema.json",
@@ -13,11 +13,47 @@
     {
       "name": "CSkeletonInstance.m_boneArray",
       "module": "client.dll",
-      "offset": 416,
+      "offset": 448,
       "size": 8,
       "type": "CTransform*",
-      "method": "schema+manual",
-      "note": "scene_node + CSkeletonInstance.m_modelState(0x120) + 0x80 = scene_node + 0x1A0; ponteiro nao networked (fora do schema). Bone = Vector(12) + float scale + Quaternion(16) = 32 bytes; posicao no byte 0. Confirmado no smoke S1."
+      "method": "runtime+manual",
+      "note": "scene_node + 0x1C0 = ponteiro para o array de CTransform por instancia (nao networked, fora do schema). Layout do bone: Vector(12) + float scale + Quaternion(16) = 32 bytes; posicao no byte 0. Confirmado em runtime em 2026-12-29: bone[0] raiz ~origem, bone[1] pelvis ~+38 z, bone[7] cabeca ~+61 z; ponteiros unicos por pawn. O candidato anterior 0x1A0 continha o inteiro 3, nao um ponteiro."
+    },
+    {
+      "name": "CBasePlayerController.m_iszPlayerName",
+      "module": "client.dll",
+      "offset": 1788,
+      "size": 128,
+      "type": "char[128]",
+      "method": "runtime+manual",
+      "note": "offset 0x6FC confirmado em runtime (nomes dos bots ex.: Yanni, Azul, Walt, Ferris). O schema server.dll lista 0x51C; o layout cliente difere."
+    },
+    {
+      "name": "CCSPlayerController.m_hPlayerPawn",
+      "module": "client.dll",
+      "offset": 2348,
+      "size": 4,
+      "type": "uint32",
+      "method": "runtime+manual",
+      "note": "offset 0x92C confirmado em runtime: handle CHandle<CCSPlayerPawn> com indice = raw & 0x7FFF; os 10 controllers (indices 1..10) resolveram para os pawns 303..337. O schema server.dll lista 0x8EC; o layout cliente difere."
+    },
+    {
+      "name": "CCSPlayerController.m_bPawnIsAlive",
+      "module": "client.dll",
+      "offset": 2356,
+      "size": 1,
+      "type": "bool",
+      "method": "runtime+manual",
+      "note": "offset 0x934 confirmado em runtime (1 para pawn vivo, 0 para morto; schema server.dll lista 0x8FC)."
+    },
+    {
+      "name": "CCSPlayerController.m_iPawnHealth",
+      "module": "client.dll",
+      "offset": 2360,
+      "size": 4,
+      "type": "uint32",
+      "method": "runtime+manual",
+      "note": "offset 0x938 confirmado em runtime (100 em pawn vivo, 0 em morto; schema server.dll lista 0x900)."
     }
   ],
   "fields": [
@@ -28,9 +64,7 @@
     {"class": "C_BaseEntity", "name": "m_iTeamNum", "module": "client.dll", "offset": 999, "size": 1, "type": "uint8"},
     {"class": "C_BaseEntity", "name": "m_hOwnerEntity", "module": "client.dll", "offset": 1312, "size": 4, "type": "uint32"},
     {"class": "CGameSceneNode", "name": "m_vecAbsOrigin", "module": "client.dll", "offset": 200, "size": 12, "type": "VectorWS"},
-    {"class": "CGameSceneNode", "name": "m_bDormant", "module": "client.dll", "offset": 231, "size": 1, "type": "bool"},
     {"class": "CSkeletonInstance", "name": "m_modelState", "module": "client.dll", "offset": 288, "size": 656, "type": "CModelState"},
-    {"class": "CModelState", "name": "m_hModel", "module": "client.dll", "offset": 160, "size": 8, "type": "CStrongHandle<InfoForResourceTypeCModel>"},
     {"class": "EntitySpottedState_t", "name": "m_bSpotted", "module": "client.dll", "offset": 8, "size": 1, "type": "bool"},
     {"class": "EntitySpottedState_t", "name": "m_bSpottedByMask", "module": "client.dll", "offset": 12, "size": 8, "type": "uint32[2]"},
     {"class": "C_CSPlayerPawn", "name": "m_entitySpottedState", "module": "client.dll", "offset": 7864, "size": 24, "type": "EntitySpottedState_t"},
@@ -40,14 +74,6 @@
     {"class": "C_CSPlayerPawn", "name": "m_ArmorValue", "module": "client.dll", "offset": 7936, "size": 4, "type": "int32"},
     {"class": "C_CSPlayerPawn", "name": "m_angEyeAngles", "module": "client.dll", "offset": 13872, "size": 12, "type": "QAngle"},
     {"class": "C_CSPlayerPawn", "name": "m_iIDEntIndex", "module": "client.dll", "offset": 14092, "size": 4, "type": "int32"},
-    {"class": "CBasePlayerController", "name": "m_nTickBase", "module": "client.dll", "offset": 1208, "size": 4, "type": "uint32"},
-    {"class": "CBasePlayerController", "name": "m_hPawn", "module": "client.dll", "offset": 1248, "size": 4, "type": "uint32"},
-    {"class": "CBasePlayerController", "name": "m_iszPlayerName", "module": "client.dll", "offset": 1308, "size": 128, "type": "char[128]"},
-    {"class": "CBasePlayerController", "name": "m_steamID", "module": "client.dll", "offset": 1808, "size": 8, "type": "uint64"},
-    {"class": "CCSPlayerController", "name": "m_iPing", "module": "client.dll", "offset": 2056, "size": 4, "type": "uint32"},
-    {"class": "CCSPlayerController", "name": "m_iPendingTeamNum", "module": "client.dll", "offset": 2080, "size": 1, "type": "uint8"},
-    {"class": "CCSPlayerController", "name": "m_hPlayerPawn", "module": "client.dll", "offset": 2284, "size": 4, "type": "uint32"},
-    {"class": "CCSPlayerController", "name": "m_bPawnIsAlive", "module": "client.dll", "offset": 2300, "size": 1, "type": "bool"},
     {"class": "C_PlantedC4", "name": "m_bBombTicking", "module": "client.dll", "offset": 4744, "size": 1, "type": "bool"},
     {"class": "C_PlantedC4", "name": "m_nBombSite", "module": "client.dll", "offset": 4748, "size": 4, "type": "int32"},
     {"class": "C_PlantedC4", "name": "m_flC4Blow", "module": "client.dll", "offset": 4792, "size": 4, "type": "float32"},

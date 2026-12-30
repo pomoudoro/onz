@@ -17,7 +17,7 @@
 | Etapa | Estado |
 |---|---|
 | **S0** — destravar (toolchain, repo, `build.json`) | ✅ concluído |
-| **S1** — v0.1 só mira (`onz-core`) | 🚧 em construção — S1.1–S1.4 ok (smoke 7/7 em bots) |
+| **S1** — v0.1 só mira (`onz-core`) | 🚧 em construção — S1.1–S1.5 ok (smoke 7/7 + 10/10 players em bots) |
 | **S2** — v0.2 cara de produto (`onz-panel`, `onz-hub`) | ⏳ |
 | **S3** — v1.0 público + research | ⏳ |
 

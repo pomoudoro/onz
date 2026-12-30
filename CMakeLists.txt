@@ -24,6 +24,7 @@ add_executable(onz-core
   src/core/mem/mem.cpp
   src/core/offsets/offsets.cpp
   src/core/gate/gate.cpp
+  src/core/entities/entities.cpp
 )
 
 target_include_directories(onz-core PRIVATE

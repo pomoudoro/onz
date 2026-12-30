@@ -36,9 +36,18 @@ a mudança é pequena entre builds, com o valor nominal conhecido.
 Campos de struct que não têm pattern estável (offsets de schema) vêm de
 `offsets/builds/27459479/schema_fields.json`, com fonte e build declarados
 (CS2OpenDev schema tracker, `build_id` 27459479), e são confirmados em runtime
-no smoke test (`--verify` do `onz-core`, S1.4). O único campo manual é
-`CSkeletonInstance.m_boneArray` (`scene_node + 0x1A0`), marcado como
-`method: schema+manual`.
+no smoke test (`--verify` do `onz-core`, S1.4/S1.5). Campos de classes cujo
+layout cliente difere do schema de `server.dll` entram como `runtime+manual`,
+com o valor medido em memória:
+
+- `CBasePlayerController.m_iszPlayerName` = `0x6FC` (schema listava `0x51C`)
+- `CCSPlayerController.m_hPlayerPawn` = `0x92C` (schema listava `0x8EC`)
+- `CCSPlayerController.m_bPawnIsAlive` = `0x934` (schema listava `0x8FC`)
+- `CCSPlayerController.m_iPawnHealth` = `0x938` (schema listava `0x900`)
+- `CSkeletonInstance.m_boneArray` = `scene_node + 0x1C0` (ponteiro por
+  instância; o candidato `0x1A0` continha o inteiro `3`, não um ponteiro)
+- `CGameSceneNode.m_bDormant` do schema (`0xE7`) não é bool no cliente e foi
+  removido; não é usado pelo core.
 
 ## Globais derivados — build 27459479 (Patch 1.42.0.2)
 
@@ -87,11 +96,26 @@ Notas:
   `CEntityIdentity` de `0x70` bytes; `+0x0` = `CEntityInstance*`). O campo fica
   derivado e registrado, mas não é usado como bound.
 - **Cadeia de ossos / cena (confirmada em runtime):** `CEntityInstance + 0x330`
-  (`m_pGameSceneNode`) → `CGameSceneNode + 0xC8` (`m_vecAbsOrigin`, Vec3) e
-  `+0xB8` (`m_angRotation`). `dwViewMatrix` é uma matriz 4x4 row-major: as
-  linhas de clip são `m[0..3]` (x), `m[4..7]` (y), `m[12..15]` (w) e a projeção
-  é `sx = W/2 + (cx/cw)*(W/2)`, `sy = H/2 - (cy/cw)*(H/2)` com
+  (`m_pGameSceneNode`) → `CGameSceneNode + 0xC8` (`m_vecAbsOrigin`, Vec3);
+  `scene_node + 0x1C0` é o ponteiro do array de `CTransform` (bone = 32 bytes:
+  `Vec3` pos + `float` scale + `Quaternion` rot). Em runtime: `bone[0]` raiz na
+  origem, `bone[1]` pélvis (~+38 z), `bone[7]` cabeça (~+61 z), ponteiro único
+  por pawn. `dwViewMatrix` é uma matriz 4x4 row-major: as linhas de clip são
+  `m[0..3]` (x), `m[4..7]` (y), `m[12..15]` (w) e a projeção é
+  `sx = W/2 + (cx/cw)*(W/2)`, `sy = H/2 - (cy/cw)*(H/2)` com
   `dwWindowWidth/Height` do engine2. Validado no smoke S1.4 (passo 5).
+- **Jogadores (S1.5):** `entity_list` em chunks (64 chunks de 512 descritores
+  `CEntityIdentity` de `0x70`; `+0x0` = `CEntityInstance*`). Controllers ficam
+  nos índices `1..64` (chunk 0) e cada um guarda `m_hPlayerPawn` (`0x92C`) como
+  `CHandle` (índice = `raw & 0x7FFF`). O `EntityReader::scan_players` resolve
+  64 controllers → pawns; no smoke em bots deu 10/10 (5v5). `m_entitySpottedState`
+  fica em `pawn + 0x1EB8`; `m_bSpotted` em `+8` (absoluto `0x1EC0`) e
+  `m_bSpottedByMask` (`uint32[2]`) em `+12` (absoluto `0x1EC4`), confirmado
+  observando `spotted`/máscara mudarem durante a partida.
+- **Leitura em bloco:** o walker completo (`walk_all`) lê cada bloco de chunk
+  (512 × 0x70 = 57.344 bytes) em um único `ReadProcessMemory`, com fallback
+  slot a slot; o loop de jogo usa o scan de controllers (só chunk 0 + pawns)
+  para não reler o bloco inteiro por tick.
 
 - `dwEntityList` e `dwGameEntitySystem` apontam para o mesmo endereço nesta
   build — confirmado por dois sites independentes (`mov [rip+...], rcx; jmp`
