@@ -1,4 +1,5 @@
 #include "core/aim/aim.hpp"
+#include "core/assist/assist.hpp"
 #include "core/common.hpp"
 #include "core/config/config.hpp"
 #include "core/entities/entities.hpp"
@@ -21,7 +22,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <exception>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -71,7 +74,7 @@ void print_usage() {
     log_line("  --attach            anexa read-only; processo, modulos, gate de disco e runtime (nao move mouse)");
     log_line("  --verify            smoke S1.4 (gate 2 pontas + passos do games/cs2.md §8)");
     log_line("  --dry-run           le, escolhe alvo, calcula FOV/angulos e loga; NAO chama SendInput");
-    log_line("  --run               loop de mira ao vivo (SendInput relativo + humanizer)");
+    log_line("  --run               loop ao vivo (mira humanizada + RCS + scope AWP/SSG + triggerbot)");
     log_line("  --calibrate         mede counts/grau da sensibilidade no jogo em foco e grava no config");
     log_line("  --stats             mostra o resumo da ultima sessao (stats/last-session.json)");
     log_line("");
@@ -444,6 +447,10 @@ bool load_config_for_run(const Args& args, Config& cfg, std::filesystem::path& c
                      narrow(cfg_path.wstring()).c_str(), cfg.aim.target.fov_deg, bone_name(cfg.aim.target.bone),
                      target_mode_name(cfg.aim.target.mode),
                      cfg.aim.target.ignore_teammates ? "ignorados" : "incluidos", cfg.aim.tick_hz));
+        log_info(fmt("assist ....... rcs=%s k=%.2f scope=%s zoom=%d triggerbot=%s delay=%.0fms hold=%.0fms cooldown=%.0fms",
+                     cfg.rcs.enabled ? "sim" : "nao", cfg.rcs.strength, scope_mode_name(cfg.scope.mode),
+                     cfg.scope.zoom, cfg.triggerbot.enabled ? "sim" : "nao", cfg.triggerbot.delay_ms,
+                     cfg.triggerbot.hold_ms, cfg.triggerbot.cooldown_ms));
         return true;
     }
     log_warn(fmt("config ....... usando defaults (%s)", err.c_str()));
@@ -480,8 +487,8 @@ int cmd_run(const Args& args, bool live) {
     Config cfg;
     std::filesystem::path cfg_path;
     load_config_for_run(args, cfg, cfg_path);
-    if (live && !cfg.aim.enabled) {
-        log_error("ERRO: aim.enabled=false no config; nada a executar no modo live");
+    if (live && !cfg.aim.enabled && !cfg.triggerbot.enabled) {
+        log_error("ERRO: aim.enabled=false e triggerbot.enabled=false no config; nada a executar no modo live");
         return 1;
     }
 
@@ -515,6 +522,10 @@ int cmd_run(const Args& args, bool live) {
     TargetSelector selector;
     TargetLead lead;
     MouseAccumulator acc;
+    MouseAccumulator rcs_acc;
+    RcsController rcs;
+    ScopeController scope;
+    Triggerbot trigger;
     SendInputMouse mouse;
 
     const std::string mode = live ? "live" : "dry-run";
@@ -530,13 +541,17 @@ int cmd_run(const Args& args, bool live) {
     report.calibrated = cfg.mouse.calibrated;
     report.counts_per_degree_x = sens.counts_per_degree_x;
     report.counts_per_degree_y = sens.counts_per_degree_y;
+    report.rcs_enabled = cfg.rcs.enabled;
+    report.rcs_strength = cfg.rcs.strength;
+    report.scope_mode = scope_mode_name(cfg.scope.mode);
+    report.triggerbot_enabled = cfg.triggerbot.enabled;
 
     log_info(fmt("sessao ....... modo=%s seed=%llu fov=%.1fdeg osso=%s selecao=%s tick=%.0fHz lead=%.0fms cpd=(%.3f,%.3f) %s",
                  mode.c_str(), static_cast<unsigned long long>(report.seed), tcfg.fov_deg, bone_name(tcfg.bone),
                  target_mode_name(tcfg.mode), cfg.aim.tick_hz, cfg.aim.lead_ms, sens.counts_per_degree_x,
                  sens.counts_per_degree_y, cfg.mouse.calibrated ? "[calibrado]" : "[teorico: sens *.022]"));
     if (live) {
-        log_info("aviso ........ loop ao vivo: SendInput relativo so com a janela do CS2 em foco; Ctrl+C encerra.");
+        log_info("aviso ........ loop ao vivo: SendInput relativo/botoes so com a janela do CS2 em foco; Ctrl+C encerra e solta botoes.");
     }
 
     SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
@@ -589,178 +604,321 @@ int cmd_run(const Args& args, bool live) {
     bool warned_disabled = false;
     int read_failures = 0;
     int tick_failures = 0;
+    bool loop_error = false;
     std::string weapon_final = "other";
+    int logged_def = -1;
+    int logged_zoom = -1;
+    bool logged_scoped = false;
 
-    while (!g_stop.load()) {
-        const ULONGLONG now = GetTickCount64();
-        if (deadline != 0 && now >= deadline) break;
-        if (!check_process_alive(a.process)) {
-            log_error("ERRO: cs2.exe encerrou durante a sessao");
-            break;
-        }
-        if (now - last_state >= 500) {
-            last_state = now;
-            const int s = read_sign_on_state(reader, off, engine2);
-            if (s >= 0 && s < kSignOnStateFull) {
-                log_info(fmt("fim de partida (signOnState=%d)", s));
+    auto release_buttons = [&](ULONGLONG now_ms) {
+        if (scope.right_down()) ++report.counters.scope_releases;
+        if (trigger.holding()) ++report.counters.trigger_releases;
+        scope.cancel(mouse, static_cast<uint64_t>(now_ms));
+        trigger.reset(mouse);
+        if (mouse.any_down()) (void)mouse.release_all();
+    };
+
+    try {
+        while (!g_stop.load()) {
+            const ULONGLONG now = GetTickCount64();
+            if (deadline != 0 && now >= deadline) break;
+            if (!check_process_alive(a.process)) {
+                log_error("ERRO: cs2.exe encerrou durante a sessao");
                 break;
             }
-        }
-        if (now - last_dims >= 1000) {
-            last_dims = now;
-            refresh_dims();
-        }
-
-        const auto m = reader.read<std::array<float, 16>>(client + off.global_offset("dwViewMatrix"));
-        if (m) {
-            bool finite = true;
-            for (float v : *m) {
-                if (!std::isfinite(v)) {
-                    finite = false;
+            if (now - last_state >= 500) {
+                last_state = now;
+                const int s = read_sign_on_state(reader, off, engine2);
+                if (s >= 0 && s < kSignOnStateFull) {
+                    log_info(fmt("fim de partida (signOnState=%d)", s));
                     break;
                 }
             }
-            if (finite) {
-                matrix = *m;
-                have_matrix = true;
+            if (now - last_dims >= 1000) {
+                last_dims = now;
+                refresh_dims();
             }
-        }
 
-        QAngle view_angles{};
-        const bool have_angles = read_view_angles(reader, off, client, view_angles);
-        EntitySnapshot snap;
-        const bool have_players = entities.scan_players(snap);
-        if (!have_matrix || !have_angles || !have_players) {
-            ++read_failures;
-            goto sleep_tick;
-        }
-
-        {
-            ++report.counters.ticks;
-            const PawnEntity* local = snap.local();
-            WeaponClass wc = WeaponClass::Other;
-            if (local && local->alive) {
-                const int def_index = entities.read_weapon_def_index(local->pawn);
-                wc = weapon_class_from_def_index(def_index);
+            const bool focused = is_pid_foreground(a.process.pid());
+            if (live && !focused && mouse.any_down()) {
+                release_buttons(now);
+                log_warn("aviso ........ CS2 fora de foco: botoes soltos");
             }
-            human.set_weapon(wc);
-            report.counters.weapon_ticks[static_cast<int>(wc)]++;
-            weapon_final = weapon_class_name(wc);
-            report.weapon_final = weapon_final;
 
-            const TargetView view = selector.select(snap, entities, view_angles, matrix, width, height, tcfg);
-            if (view.valid) {
-                ++report.counters.target_ticks;
-                if (view.target.entity_index != last_target) {
-                    if (last_target != -1) ++report.counters.target_switches;
-                    last_target = view.target.entity_index;
-                }
-                auto& c = report.counters;
-                c.fov_sum += view.target.fov_deg;
-                if (!c.have_fov) {
-                    c.fov_min = c.fov_max = view.target.fov_deg;
-                    c.have_fov = true;
-                } else {
-                    if (view.target.fov_deg < c.fov_min) c.fov_min = view.target.fov_deg;
-                    if (view.target.fov_deg > c.fov_max) c.fov_max = view.target.fov_deg;
-                }
-
-                const float dist_m = view.target.distance * 0.0254f;  // Hammer units -> metros
-                if (!live) {
-                    if (view.target.entity_index != dry_last_target || now - last_log >= 250) {
-                        dry_last_target = view.target.entity_index;
-                        last_log = now;
-                        log_info(fmt("[dry-run] alvo idx=%d %s[%s] hp=%d fov=%.2fdeg delta=(yaw %+.2f, pitch %+.2f) tela=(%.0f,%.0f) dist=%.1fm osso=%s%s %s",
-                                     view.target.entity_index, view.target.name.c_str(),
-                                     team_side_name(view.target.team), view.target.health,
-                                     view.target.fov_deg, view.target.delta_yaw, view.target.delta_pitch,
-                                     view.target.screen.x, view.target.screen.y, dist_m,
-                                     bone_name(tcfg.bone), view.target.used_bone ? "" : "(fallback)",
-                                     view.stuck ? "[histerese]" : ""));
+            const auto m = reader.read<std::array<float, 16>>(client + off.global_offset("dwViewMatrix"));
+            if (m) {
+                bool finite = true;
+                for (float v : *m) {
+                    if (!std::isfinite(v)) {
+                        finite = false;
+                        break;
                     }
-                } else {
-                    const QAngle aim_goal =
-                        lead.predict(view.target.entity_index, view.target.desired, now, cfg.aim.lead_ms);
-                    const HumanStep step = human.tick(now, view.target.entity_index, view_angles,
-                                                      view.target.desired, aim_goal, true, view.target.fov_deg);
-                    if (step.just_acquired) {
-                        const auto& cur = human.current();
-                        if (now - last_log >= 100 || step.just_acquired) {
-                            last_log = now;
-                            log_info(fmt("engaja ....... alvo idx=%d %s[%s] hp=%d fov=%.2fdeg dist=%.1fm arma=%s reacao=%.0fms miss=%s",
-                                         view.target.entity_index, view.target.name.c_str(),
-                                         team_side_name(view.target.team), view.target.health,
-                                         view.target.fov_deg, dist_m, weapon_final.c_str(),
-                                         cur.reaction_sampled_ms, cur.miss ? "sim(previsto)" : "nao"));
+                }
+                if (finite) {
+                    matrix = *m;
+                    have_matrix = true;
+                }
+            }
+
+            QAngle view_angles{};
+            const bool have_angles = read_view_angles(reader, off, client, view_angles);
+            EntitySnapshot snap;
+            const bool have_players = entities.scan_players(snap);
+            if (!have_matrix || !have_angles || !have_players) {
+                ++read_failures;
+                if (live) release_buttons(now);
+                goto sleep_tick;
+            }
+
+            {
+                ++report.counters.ticks;
+                const PawnEntity* local = snap.local();
+                WeaponState ws;
+                std::optional<QAngle> punch;
+                if (local && local->alive) {
+                    ws = entities.read_weapon_state(local->pawn);
+                    punch = entities.read_view_punch(local->pawn);
+                }
+                const WeaponClass wc = ws.valid ? weapon_class_from_def_index(ws.def_index) : WeaponClass::Other;
+                human.set_weapon(wc);
+                report.counters.weapon_ticks[static_cast<int>(wc)]++;
+                weapon_final = weapon_class_name(wc);
+                report.weapon_final = weapon_final;
+
+                const int wc_idx = static_cast<int>(wc);
+                const bool rcs_armed = cfg.rcs.enabled && wc_idx >= 0 && wc_idx < kWeaponProfileCount &&
+                                       cfg.rcs.per_weapon[static_cast<size_t>(wc_idx)];
+                if (live && ws.valid) {
+                    if (ws.def_index != logged_def) {
+                        logged_def = ws.def_index;
+                        logged_zoom = ws.zoom_level;
+                        logged_scoped = ws.is_scoped;
+                        log_info(fmt("arma ........ %s def=%d zoom=%d scoped=%s rcs=%s scope=%s",
+                                     weapon_class_name(wc), ws.def_index, ws.zoom_level,
+                                     ws.is_scoped ? "sim" : "nao", rcs_armed ? "sim" : "nao",
+                                     scope_mode_name(cfg.scope.mode)));
+                    } else if (weapon_class_is_sniper(wc) &&
+                               (ws.zoom_level != logged_zoom || ws.is_scoped != logged_scoped)) {
+                        logged_zoom = ws.zoom_level;
+                        logged_scoped = ws.is_scoped;
+                        log_info(fmt("scope ........ estado zoom=%d scoped=%s arma=%s", ws.zoom_level,
+                                     ws.is_scoped ? "sim" : "nao", weapon_class_name(wc)));
+                    }
+                }
+
+                const float zoom_factor = zoom_sensitivity_factor(wc, ws.zoom_level);
+                const MouseSensitivity sens_tick = scale_sensitivity(sens, zoom_factor);
+
+                // RCS por delta de punch (m_vecCsViewPunchAngle).
+                RcsStep rstep;
+                if (live) {
+                    rstep = rcs.update(static_cast<uint64_t>(now), wc, ws.shots_fired, punch, rcs_armed, cfg.rcs);
+                    if (rstep.active) ++report.counters.rcs_ticks;
+                    if (rstep.just_started) {
+                        ++report.counters.rcs_events;
+                        rcs_acc.reset();
+                        if (punch) {
+                            log_info(fmt("rcs .......... inicio arma=%s punch=(pitch %+.2f yaw %+.2f) k=%.2f",
+                                         weapon_class_name(wc), punch->pitch, punch->yaw, cfg.rcs.strength));
                         }
                     }
-                    if (step.just_started_move) {
-                        const auto& cur = human.current();
-                        log_info(fmt("move ......... alvo idx=%d erro_inicial=%.2fdeg overshoot_prev=%.3fdeg tempo_prev=%.0fms",
-                                     view.target.entity_index, cur.initial_error_deg, cur.overshoot_deg,
-                                     cur.move_time_planned_ms));
+                    if (rstep.just_ended) {
+                        rcs_acc.reset();
+                        log_info("rcs .......... fim (recuperacao concluida/sem punch)");
                     }
-                    if (step.just_settled) {
-                        const auto& cur = human.current();
-                        log_info(fmt("travado ...... alvo idx=%d reacao=%.0fms aquisicao=%.0fms erro_final=%.3fdeg passos=%.2fdeg miss=%s",
-                                     view.target.entity_index, cur.reaction_ms, cur.acquire_ms, cur.final_error_deg,
-                                     cur.path_deg, cur.miss ? "sim" : "nao"));
-                    }
-                    if (step.move && (step.dyaw != 0.0f || step.dpitch != 0.0f)) {
-                        int dx = 0, dy = 0;
-                        acc.to_counts(step.dyaw, step.dpitch, sens, dx, dy);
-                        if (dx != 0 || dy != 0) {
-                            if (!is_pid_foreground(a.process.pid())) {
-                                ++report.counters.inputs_suppressed;
-                                if (!warned_focus) {
-                                    warned_focus = true;
-                                    log_warn("aviso ........ CS2 fora de foco: SendInput suprimido (foque a janela do jogo)");
+                    if (rstep.compensating) {
+                        if (!focused) {
+                            ++report.counters.inputs_suppressed;
+                        } else {
+                            int dx = 0, dy = 0;
+                            rcs_acc.to_counts(rstep.dyaw, rstep.dpitch, sens_tick, dx, dy);
+                            if (dx != 0 || dy != 0) {
+                                if (mouse.move_relative(dx, dy)) {
+                                    ++report.counters.sends;
+                                    ++report.counters.rcs_sends;
+                                } else {
+                                    ++report.counters.send_failures;
                                 }
-                            } else if (mouse.move_relative(dx, dy)) {
-                                ++report.counters.sends;
-                            } else {
-                                ++report.counters.send_failures;
+                            }
+                            report.counters.rcs_deg_sum += rstep.delta_deg;
+                        }
+                    }
+                }
+
+                // Angulos efetivos: com RCS armado o punch entra no calculo para o
+                // humanizer nao brigar com a compensacao (view + punch = mira real).
+                QAngle aim_view = view_angles;
+                if (live && rcs_armed && punch.has_value()) {
+                    aim_view.pitch = clampf(view_angles.pitch + punch->pitch, -89.0f, 89.0f);
+                    aim_view.yaw = normalize_yaw(view_angles.yaw + punch->yaw);
+                }
+
+                const TargetView view = selector.select(snap, entities, aim_view, matrix, width, height, tcfg);
+
+                ScopeStep sstep;
+                if (live) {
+                    sstep = scope.tick(static_cast<uint64_t>(now), wc, ws, view.valid, cfg.scope, mouse, focused);
+                    if (sstep.armed) ++report.counters.scope_ticks;
+                    if (sstep.clicked) {
+                        ++report.counters.scope_clicks;
+                        log_info(fmt("scope ........ clique direito arma=%s zoom=%d alvo=%s desejado=%d",
+                                     weapon_class_name(wc), ws.zoom_level, view.valid ? "sim" : "nao",
+                                     sstep.desired_zoom));
+                    }
+                    if (sstep.released) ++report.counters.scope_releases;
+                    if (sstep.suppressed) ++report.counters.inputs_suppressed;
+                }
+
+                if (live) {
+                    TriggerContext tctx;
+                    tctx.snap = &snap;
+                    tctx.entities = &entities;
+                    tctx.local = local;
+                    tctx.ws = &ws;
+                    tctx.wc = wc;
+                    tctx.scope_allowed = sstep.allowed;
+                    tctx.focused = focused;
+                    tctx.now_ms = static_cast<uint64_t>(now);
+                    const TriggerStep tstep = trigger.tick(tctx, cfg.triggerbot, mouse);
+                    auto& tc = report.counters;
+                    if (tstep.armed) ++tc.trigger_ticks;
+                    if (tstep.on_target) ++tc.trigger_on_target_ticks;
+                    if (tstep.denied_distance) ++tc.trigger_denied_distance;
+                    if (tstep.denied_hitchance) ++tc.trigger_denied_hitchance;
+                    if (tstep.denied_scope) ++tc.trigger_denied_scope;
+                    if (tstep.denied_cooldown) ++tc.trigger_denied_cooldown;
+                    if (tstep.fired) {
+                        ++tc.trigger_fires;
+                        log_info(fmt("trigger ...... disparo alvo idx=%d dist=%.1fm hitchance=%.2f arma=%s",
+                                     tstep.target_entity, tstep.distance_m, tstep.hitchance,
+                                     weapon_class_name(wc)));
+                    }
+                    if (tstep.released) ++tc.trigger_releases;
+                    if (tstep.fire_failed) ++tc.send_failures;
+                }
+
+                const bool aim_allowed =
+                    cfg.aim.enabled && !(live && weapon_class_is_sniper(wc) && !sstep.allowed);
+                const bool have_target = view.valid && aim_allowed;
+                if (have_target) {
+                    ++report.counters.target_ticks;
+                    if (view.target.entity_index != last_target) {
+                        if (last_target != -1) ++report.counters.target_switches;
+                        last_target = view.target.entity_index;
+                    }
+                    auto& c = report.counters;
+                    c.fov_sum += view.target.fov_deg;
+                    if (!c.have_fov) {
+                        c.fov_min = c.fov_max = view.target.fov_deg;
+                        c.have_fov = true;
+                    } else {
+                        if (view.target.fov_deg < c.fov_min) c.fov_min = view.target.fov_deg;
+                        if (view.target.fov_deg > c.fov_max) c.fov_max = view.target.fov_deg;
+                    }
+
+                    const float dist_m = view.target.distance * 0.0254f;  // Hammer units -> metros
+                    if (!live) {
+                        if (view.target.entity_index != dry_last_target || now - last_log >= 250) {
+                            dry_last_target = view.target.entity_index;
+                            last_log = now;
+                            log_info(fmt("[dry-run] alvo idx=%d %s[%s] hp=%d fov=%.2fdeg delta=(yaw %+.2f, pitch %+.2f) tela=(%.0f,%.0f) dist=%.1fm osso=%s%s %s",
+                                         view.target.entity_index, view.target.name.c_str(),
+                                         team_side_name(view.target.team), view.target.health,
+                                         view.target.fov_deg, view.target.delta_yaw, view.target.delta_pitch,
+                                         view.target.screen.x, view.target.screen.y, dist_m,
+                                         bone_name(tcfg.bone), view.target.used_bone ? "" : "(fallback)",
+                                         view.stuck ? "[histerese]" : ""));
+                        }
+                    } else {
+                        const QAngle aim_goal =
+                            lead.predict(view.target.entity_index, view.target.desired, now, cfg.aim.lead_ms);
+                        const HumanStep step = human.tick(now, view.target.entity_index, aim_view,
+                                                          view.target.desired, aim_goal, true, view.target.fov_deg);
+                        if (step.just_acquired) {
+                            const auto& cur = human.current();
+                            if (now - last_log >= 100 || step.just_acquired) {
+                                last_log = now;
+                                log_info(fmt("engaja ....... alvo idx=%d %s[%s] hp=%d fov=%.2fdeg dist=%.1fm arma=%s reacao=%.0fms miss=%s",
+                                             view.target.entity_index, view.target.name.c_str(),
+                                             team_side_name(view.target.team), view.target.health,
+                                             view.target.fov_deg, dist_m, weapon_final.c_str(),
+                                             cur.reaction_sampled_ms, cur.miss ? "sim(previsto)" : "nao"));
+                            }
+                        }
+                        if (step.just_started_move) {
+                            const auto& cur = human.current();
+                            log_info(fmt("move ......... alvo idx=%d erro_inicial=%.2fdeg overshoot_prev=%.3fdeg tempo_prev=%.0fms",
+                                         view.target.entity_index, cur.initial_error_deg, cur.overshoot_deg,
+                                         cur.move_time_planned_ms));
+                        }
+                        if (step.just_settled) {
+                            const auto& cur = human.current();
+                            log_info(fmt("travado ...... alvo idx=%d reacao=%.0fms aquisicao=%.0fms erro_final=%.3fdeg passos=%.2fdeg miss=%s",
+                                         view.target.entity_index, cur.reaction_ms, cur.acquire_ms,
+                                         cur.final_error_deg, cur.path_deg, cur.miss ? "sim" : "nao"));
+                        }
+                        if (step.move && (step.dyaw != 0.0f || step.dpitch != 0.0f)) {
+                            int dx = 0, dy = 0;
+                            acc.to_counts(step.dyaw, step.dpitch, sens_tick, dx, dy);
+                            if (dx != 0 || dy != 0) {
+                                if (!focused) {
+                                    ++report.counters.inputs_suppressed;
+                                    if (!warned_focus) {
+                                        warned_focus = true;
+                                        log_warn("aviso ........ CS2 fora de foco: SendInput suprimido (foque a janela do jogo)");
+                                    }
+                                } else if (mouse.move_relative(dx, dy)) {
+                                    ++report.counters.sends;
+                                } else {
+                                    ++report.counters.send_failures;
+                                }
                             }
                         }
                     }
-                }
-            } else {
-                last_target = -1;
-                if (!live) {
-                    if (dry_last_target != -1) {
-                        dry_last_target = -1;
-                        log_info("[dry-run] sem alvo no FOV");
-                    }
                 } else {
-                    lead.reset();
-                    const HumanStep step =
-                        human.tick(now, -1, view_angles, view_angles, view_angles, false, 0.0f);
-                    if (step.just_ended) {
-                        log_info("fim .......... engajamento encerrado (alvo saiu do FOV/morreu)");
+                    last_target = -1;
+                    if (!live) {
+                        if (dry_last_target != -1) {
+                            dry_last_target = -1;
+                            log_info("[dry-run] sem alvo no FOV");
+                        }
+                    } else {
+                        lead.reset();
+                        const HumanStep step =
+                            human.tick(now, -1, aim_view, aim_view, aim_view, false, 0.0f);
+                        if (step.just_ended) {
+                            log_info("fim .......... engajamento encerrado (alvo saiu do FOV/morreu)");
+                        }
                     }
                 }
+                if (live && !cfg.aim.enabled && !warned_disabled) {
+                    warned_disabled = true;
+                    log_warn("aviso ........ aim.enabled=false: sem movimento");
+                }
             }
-            if (live && !cfg.aim.enabled && !warned_disabled) {
-                warned_disabled = true;
-                log_warn("aviso ........ aim.enabled=false: sem movimento");
-            }
-        }
 
-    sleep_tick:
-        next_tick += period_ms;
-        const double time_now = static_cast<double>(GetTickCount64());
-        if (next_tick > time_now) {
-            const double remain = next_tick - time_now;
-            if (remain > 0.5) {
-                std::this_thread::sleep_for(std::chrono::microseconds(static_cast<long long>(remain * 1000.0)));
+        sleep_tick:
+            next_tick += period_ms;
+            const double time_now = static_cast<double>(GetTickCount64());
+            if (next_tick > time_now) {
+                const double remain = next_tick - time_now;
+                if (remain > 0.5) {
+                    std::this_thread::sleep_for(std::chrono::microseconds(static_cast<long long>(remain * 1000.0)));
+                }
+            } else if (time_now - next_tick > period_ms * 4.0) {
+                next_tick = time_now;
+            } else {
+                std::this_thread::yield();
             }
-        } else if (time_now - next_tick > period_ms * 4.0) {
-            next_tick = time_now;
-        } else {
-            std::this_thread::yield();
         }
+    } catch (const std::exception& e) {
+        log_error(fmt("ERRO: excecao no loop: %s", e.what()));
+        loop_error = true;
+    } catch (...) {
+        log_error("ERRO: excecao desconhecida no loop");
+        loop_error = true;
     }
-
+    (void)mouse.release_all();
     timeEndPeriod(1);
     SetConsoleCtrlHandler(console_ctrl_handler, FALSE);
 
@@ -776,18 +934,21 @@ int cmd_run(const Args& args, bool live) {
     const auto last_path = write_session_stats(stats_dir, report, stats_err);
     log_info("");
     log_info(format_stats_line(report));
-    log_info(fmt("sessao fim ... %.1fs ticks=%llu falhas_leitura=%d alvos=%llu sends=%llu send_fail=%llu suprimidos=%llu",
+    log_info(fmt("sessao fim ... %.1fs ticks=%llu falhas_leitura=%d alvos=%llu sends=%llu send_fail=%llu suprimidos=%llu rcs_sends=%llu scope_cliques=%llu trigger_disparos=%llu",
                  report.duration_s, static_cast<unsigned long long>(report.counters.ticks), read_failures + tick_failures,
                  static_cast<unsigned long long>(report.counters.target_ticks),
                  static_cast<unsigned long long>(report.counters.sends),
                  static_cast<unsigned long long>(report.counters.send_failures),
-                 static_cast<unsigned long long>(report.counters.inputs_suppressed)));
+                 static_cast<unsigned long long>(report.counters.inputs_suppressed),
+                 static_cast<unsigned long long>(report.counters.rcs_sends),
+                 static_cast<unsigned long long>(report.counters.scope_clicks),
+                 static_cast<unsigned long long>(report.counters.trigger_fires)));
     if (!stats_err.empty()) {
         log_warn("stats ........ falha ao gravar: " + stats_err);
     } else {
         log_info(fmt("stats ........ %s", narrow(last_path.wstring()).c_str()));
     }
-    return 0;
+    return loop_error ? 1 : 0;
 }
 
 int cmd_calibrate(const Args& args) {

@@ -2,8 +2,12 @@
 
 O que faz:
 - roda `onz-core --run --duration N` com o config resolvido normal;
-- no primeiro `travado` de cada engajamento dispara 1 clique (S1 e so mira:
-  sem RCS/triggerbot, entao tiros seguidos sem controle de recuo sao S2);
+- modo `single` (default): no primeiro `travado` de cada engajamento dispara
+  1 clique do harness (mira/espingarda sem automacao de tiro);
+- modo `burst`: no primeiro `travado` segura o botao esquerdo por --burst-ms
+  (rajada para exercitar RCS/recuo) e mede cada queda de HP do bot;
+- modo `trigger`: o harness NAO clica; o triggerbot do core dispara e cada
+  linha `trigger ...... disparo` e resolvida em hit/miss lendo HP/lifeState;
 - mede dano/kill lendo HP/lifeState do bot via ReadProcessMemory (read-only);
 - quando nao ha engajamento, gira o mouse em passos pequenos ate o core achar
   o proximo inimigo (simula o jogador procurando alvo);
@@ -13,10 +17,12 @@ O que faz:
 Uso:
   python tools/validate_offline.py 30 [--config caminho.json] [--out saida.json]
                                       [--exe caminho.exe] [--no-scan]
-                                      [--fire-delay-ms N]
+                                      [--mode single|burst|trigger]
+                                      [--burst-ms 900] [--fire-delay-ms N]
 
-O JSON de saida tem `shots` (evidencia de hit/dano/kill) e as ultimas linhas
-do log do core; os stats oficiais da sessao ficam em stats/last-session.json.
+O JSON de saida tem `mode`, `shots` (evidencia de hit/dano/kill) e as ultimas
+linhas do log do core; os stats oficiais da sessao ficam em
+stats/last-session.json.
 """
 import ctypes
 import json
@@ -111,6 +117,25 @@ def foreground_pid():
     return pid.value
 
 
+def focus_pid(target):
+    wins = []
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    def cb(hwnd, _lp):
+        p = wintypes.DWORD(0)
+        u32.GetWindowThreadProcessId(hwnd, ctypes.byref(p))
+        if p.value == target and u32.IsWindowVisible(hwnd):
+            wins.append(hwnd)
+        return True
+
+    u32.EnumWindows(cb, 0)
+    if wins:
+        u32.ShowWindow(wins[0], 9)
+        u32.SetForegroundWindow(wins[0])
+        time.sleep(0.3)
+    return foreground_pid() == target
+
+
 class Mem:
     def __init__(self, pid):
         self.h = k32.OpenProcess(0x1010, False, pid)  # read-only
@@ -177,6 +202,9 @@ RE_TRAVADO = re.compile(
     r"passos=([\d.]+)deg miss=(\S+)"
 )
 RE_FIM = re.compile(r"^fim \.+")
+RE_TRIGGER = re.compile(
+    r"trigger \.+ disparo alvo idx=(\d+) dist=([\d.]+)m hitchance=([\d.]+) arma=(\w+)"
+)
 
 
 def main():
@@ -188,6 +216,9 @@ def main():
     out_path = Path(tempfile.gettempdir()) / "onz-bench-last.json"
     delay_ms = 0.0
     scan_enabled = True
+    mode = "single"
+    burst_ms = 900.0
+    focus_target = None
     passthrough = []
     i = 0
     while i < len(argv):
@@ -198,8 +229,17 @@ def main():
         elif a == "--out" and i + 1 < len(argv):
             out_path = Path(argv[i + 1])
             i += 2
+        elif a == "--focus-pid" and i + 1 < len(argv):
+            focus_target = int(argv[i + 1])
+            i += 2
         elif a == "--fire-delay-ms" and i + 1 < len(argv):
             delay_ms = float(argv[i + 1])
+            i += 2
+        elif a == "--mode" and i + 1 < len(argv):
+            mode = argv[i + 1].strip().lower()
+            i += 2
+        elif a == "--burst-ms" and i + 1 < len(argv):
+            burst_ms = float(argv[i + 1])
             i += 2
         elif a == "--no-scan":
             scan_enabled = False
@@ -207,6 +247,8 @@ def main():
         else:
             passthrough.append(a)
             i += 1
+    if mode not in ("single", "burst", "trigger"):
+        raise SystemExit("modo invalido: %s (use single|burst|trigger)" % mode)
     if not exe.exists():
         raise SystemExit("onz-core nao encontrado: %s (rode o build antes)" % exe)
 
@@ -216,6 +258,8 @@ def main():
 
     cmd = [str(exe), "--run", "--duration", str(duration)] + passthrough
     print("BENCH cmd:", " ".join(cmd), flush=True)
+    if focus_target:
+        print("BENCH focus:", focus_target, "ok" if focus_pid(focus_target) else "falhou", flush=True)
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                             encoding="utf-8", errors="replace", bufsize=1)
     q = queue.Queue()
@@ -236,75 +280,185 @@ def main():
     cur = None
     shots = []
     lines = []
+    pending_triggers = []
     t0 = time.monotonic()
-    # S1 e so mira (sem RCS/triggerbot): 1 clique por engajamento no instante
-    # do primeiro 'travado'. Tiros seguidos sem recoil control sao S2.
-    max_shots = 1
     last_event = t0
     last_end = t0 - 10.0
     scan_sends = 0
     scan_fg_fail = 0
     killed_at = {}       # entity -> monotonic time of last kill
-    respawn_guard = 6.0  # cs2_aim respawna bots; espera a protecao de spawn sumir
+    # cs2_aim respawna bots e da invulnerabilidade de spawn por alguns segundos;
+    # 9 s cobre respawn + protecao (um tiro aos 7.25 s pos-kill deu hp 100->100).
+    respawn_guard = 9.0
 
-    def fire_burst():
-        nonlocal last_event
-        idx = cur["entity"]
-        team_b = cur.get("team", 0)
-        acquire_ms = cur["acquire_ms"]
-        final_error = cur["final_error_deg"]
-        miss_core = cur["miss_pred"]
-        # Bot recem-respawnado no cs2_aim fica invulneravel por alguns segundos.
-        # Espera o guard antes de disparar de novo no mesmo indice.
+    def wait_respawn_guard(idx):
         if idx in killed_at:
             wait_s = killed_at[idx] + respawn_guard - time.monotonic()
             if wait_s > 0:
                 print("  (guard respawn idx=%d: aguardando %.2fs)" % (idx, wait_s), flush=True)
                 time.sleep(wait_s)
-        for shot_i in range(1, max_shots + 1):
-            if mem is None or (pid is not None and foreground_pid() != pid):
-                break
-            pawn_b, hp_b, life_b, team_now = read_bot(mem, client, idx)
-            if team_now:
-                team_b = team_now
-            if pawn_b is None or life_b != 0 or hp_b <= 0:
-                break
-            t_click = time.monotonic() - t0
-            send_mouse(0x0002)  # LEFTDOWN
-            time.sleep(0.015)
+
+    def fire_single():
+        nonlocal last_event
+        idx = cur["entity"]
+        team_b = cur.get("team", 0)
+        acquire_ms = cur["acquire_ms"]
+        final_error = cur["final_error_deg"]
+        wait_respawn_guard(idx)
+        if mem is None or (pid is not None and foreground_pid() != pid):
+            return
+        pawn_b, hp_b, life_b, team_now = read_bot(mem, client, idx)
+        if team_now:
+            team_b = team_now
+        if pawn_b is None or life_b != 0 or hp_b <= 0:
+            return
+        t_click = time.monotonic() - t0
+        send_mouse(0x0002)  # LEFTDOWN
+        time.sleep(0.015)
+        send_mouse(0x0004)  # LEFTUP
+        time.sleep(0.16)
+        pawn_a, hp_a, life_a, _ = read_bot(mem, client, idx)
+        same = (pawn_b == pawn_a) and pawn_a is not None
+        dead = (not same) or life_a != 0 or hp_a <= 0
+        hp_a_eff = 0 if dead else hp_a
+        hit = dead or (same and hp_a < hp_b)
+        dmg = (hp_b - hp_a_eff) if hit else 0
+        shot = {
+            "entity": idx, "name": cur["name"], "team": team_b, "weapon": cur["weapon"],
+            "miss_pred": cur["miss_pred"], "source": "harness",
+            "shot_in_engagement": 1, "hp_before": hp_b, "hp_after": hp_a_eff, "life_after": life_a,
+            "dead": dead, "hit": hit, "dmg": dmg, "headshot_kill": dead and dmg >= 70,
+            "t": round(t_click, 3),
+            "acquire_ms": acquire_ms, "final_error_deg": final_error,
+            "miss_core": cur["miss_pred"],
+        }
+        shots.append(shot)
+        print("SHOT #%d [%6.2fs] eng=%d/1 idx=%d %s arma=%s miss_pred=%s hp %d->%d dead=%s hit=%s dmg=%d headkill=%s (acquire=%.0fms err=%.2f)" % (
+            len(shots), t_click, eng_seq, idx, cur["name"], cur["weapon"], cur["miss_pred"],
+            hp_b, hp_a_eff, dead, hit, dmg, shot["headshot_kill"], acquire_ms, final_error), flush=True)
+        last_event = time.monotonic()
+        if dead:
+            killed_at[idx] = time.monotonic()
+        else:
+            time.sleep(0.20)
+            send_mouse(0x0001, 1800, 0)
+            time.sleep(0.05)
+
+    def fire_burst_hold():
+        nonlocal last_event
+        idx = cur["entity"]
+        team_b = cur.get("team", 0)
+        acquire_ms = cur["acquire_ms"]
+        final_error = cur["final_error_deg"]
+        wait_respawn_guard(idx)
+        if mem is None or (pid is not None and foreground_pid() != pid):
+            return
+        pawn_b, hp_b, life_b, team_now = read_bot(mem, client, idx)
+        if team_now:
+            team_b = team_now
+        if pawn_b is None or life_b != 0 or hp_b <= 0:
+            return
+        t_down = time.monotonic()
+        t_click = t_down - t0
+        send_mouse(0x0002)  # LEFTDOWN
+        hp_prev = hp_b
+        hit_count = 0
+        dead_final = False
+        life_final = life_b
+        try:
+            while True:
+                now_m = time.monotonic()
+                if (now_m - t_down) * 1000.0 >= burst_ms:
+                    break
+                if pid is not None and foreground_pid() != pid:
+                    break
+                pawn_a, hp_a, life_a, _ = read_bot(mem, client, idx)
+                same = (pawn_a == pawn_b) and pawn_a is not None
+                dead = (not same) or life_a != 0 or hp_a <= 0
+                if dead or (same and hp_a < hp_prev):
+                    hp_a_eff = 0 if dead else hp_a
+                    dmg = hp_prev - hp_a_eff
+                    hit_count += 1
+                    shot = {
+                        "entity": idx, "name": cur["name"], "team": team_b, "weapon": cur["weapon"],
+                        "miss_pred": cur["miss_pred"], "source": "harness",
+                        "shot_in_engagement": hit_count, "hp_before": hp_prev, "hp_after": hp_a_eff,
+                        "life_after": life_a, "dead": dead, "hit": True, "dmg": dmg,
+                        "headshot_kill": dead and dmg >= 70,
+                        "t": round(time.monotonic() - t0, 3),
+                        "acquire_ms": acquire_ms if hit_count == 1 else None,
+                        "final_error_deg": final_error if hit_count == 1 else None,
+                        "miss_core": "nao",
+                    }
+                    shots.append(shot)
+                    print("SHOT #%d [%6.2fs] eng=%d/%d idx=%d %s arma=%s hp %d->%d dead=%s hit=True dmg=%d headkill=%s" % (
+                        len(shots), shot["t"], eng_seq, hit_count, idx, cur["name"], cur["weapon"],
+                        hp_prev, hp_a_eff, dead, dmg, shot["headshot_kill"]), flush=True)
+                    hp_prev = hp_a_eff
+                    life_final = life_a
+                    if dead:
+                        dead_final = True
+                        killed_at[idx] = time.monotonic()
+                        break
+                time.sleep(0.008)
+        finally:
             send_mouse(0x0004)  # LEFTUP
-            time.sleep(0.16)
-            pawn_a, hp_a, life_a, _ = read_bot(mem, client, idx)
-            same = (pawn_b == pawn_a) and pawn_a is not None
-            dead = (not same) or life_a != 0 or hp_a <= 0
-            hp_a_eff = 0 if dead else hp_a
-            hit = dead or (same and hp_a < hp_b)
-            dmg = (hp_b - hp_a_eff) if hit else 0
+        if hit_count == 0 and not dead_final:
             shot = {
                 "entity": idx, "name": cur["name"], "team": team_b, "weapon": cur["weapon"],
-                "miss_pred": cur["miss_pred"],
-                "shot_in_engagement": shot_i, "hp_before": hp_b, "hp_after": hp_a_eff, "life_after": life_a,
-                "dead": dead, "hit": hit, "dmg": dmg, "headshot_kill": dead and dmg >= 70,
-                "t": round(t_click, 3),
-                "acquire_ms": acquire_ms if shot_i == 1 else None,
-                "final_error_deg": final_error if shot_i == 1 else None,
-                "miss_core": miss_core,
+                "miss_pred": cur["miss_pred"], "source": "harness",
+                "shot_in_engagement": 1, "hp_before": hp_b, "hp_after": hp_prev,
+                "life_after": life_final, "dead": False, "hit": False, "dmg": 0,
+                "headshot_kill": False, "t": round(t_click, 3),
+                "acquire_ms": acquire_ms, "final_error_deg": final_error, "miss_core": "nao",
             }
             shots.append(shot)
-            print("SHOT #%d [%6.2fs] eng=%d/%d idx=%d %s arma=%s miss_pred=%s hp %d->%d dead=%s hit=%s dmg=%d headkill=%s%s" % (
-                len(shots), t_click, eng_seq, shot_i, idx, cur["name"], cur["weapon"], cur["miss_pred"],
-                hp_b, hp_a_eff, dead, hit, dmg, shot["headshot_kill"],
-                (" (acquire=%.0fms err=%.2f)" % (acquire_ms, final_error)) if shot_i == 1 else ""), flush=True)
-            last_event = time.monotonic()
-            if dead:
-                killed_at[idx] = time.monotonic()
-            else:
-                # Tiro unico errou: pan curto pra fora do FOV (o core corrige
-                # step pequeno; um salto > FOV solta o alvo e ele varre de novo).
-                time.sleep(0.20)
-                send_mouse(0x0001, 1800, 0)
-                time.sleep(0.05)
-            break
+            print("SHOT #%d [%6.2fs] eng=%d/1 idx=%d %s arma=%s miss (rajada %.0fms) hp %d" % (
+                len(shots), t_click, eng_seq, idx, cur["name"], cur["weapon"], burst_ms, hp_b),
+                flush=True)
+        last_event = time.monotonic()
+        if not dead_final:
+            time.sleep(0.15)
+            send_mouse(0x0001, 1800, 0)
+            time.sleep(0.05)
+
+    def fire_burst():
+        if mode == "burst":
+            fire_burst_hold()
+        else:
+            fire_single()
+
+    def resolve_pending_triggers(now):
+        nonlocal last_event
+        for rec in pending_triggers:
+            if rec["resolved"]:
+                continue
+            if mem is None or client is None:
+                rec["resolved"] = True
+                continue
+            pawn_a, hp_a, life_a, _ = read_bot(mem, client, rec["entity"])
+            hp_b = rec["hp_before"]
+            same = (pawn_a is not None) and (pawn_a == rec.get("pawn_before"))
+            dead = (not same) or life_a != 0 or hp_a <= 0
+            hit = dead or (same and hp_b is not None and hp_a < hp_b)
+            if hit:
+                hp_eff = 0 if dead else hp_a
+                dmg = (hp_b - hp_eff) if hp_b is not None else 0
+                rec.update(hp_after=hp_eff, life_after=life_a, dead=dead, hit=True, dmg=dmg,
+                           headshot_kill=dead and dmg >= 70, resolved=True)
+                if dead:
+                    killed_at[rec["entity"]] = now
+                last_event = now
+                print("SHOT #%d [%6.2fs] eng=%d/%d idx=%d %s arma=%s triggerbot hp %s->%d dead=%s hit=True dmg=%d headkill=%s hitchance=%.2f" % (
+                    shots.index(rec) + 1, rec["t"], eng_seq, rec.get("shot_in_engagement", 1), rec["entity"],
+                    rec["name"], rec["weapon"], hp_b, hp_eff, dead, dmg, rec["headshot_kill"],
+                    rec.get("hitchance", 0.0)), flush=True)
+            elif now - rec["t_mono"] >= 0.14:
+                rec["resolved"] = True
+                last_event = now
+                print("SHOT #%d [%6.2fs] eng=%d/%d idx=%d %s arma=%s triggerbot miss hp=%s hitchance=%.2f" % (
+                    shots.index(rec) + 1, rec["t"], eng_seq, rec.get("shot_in_engagement", 1), rec["entity"],
+                    rec["name"], rec["weapon"], hp_b, rec.get("hitchance", 0.0)), flush=True)
 
     def handle_line(line, now):
         nonlocal pid, client, mem, eng_active, eng_seq, cur, last_event
@@ -326,8 +480,38 @@ def main():
                 mem = None
             print("[%6.2fs] %s" % (now - t0, line), flush=True)
             return
-        if not (line.startswith("engaja") or line.startswith("move") or line.startswith("travado")):
+        if not (line.startswith("engaja") or line.startswith("move") or line.startswith("travado")
+                or line.startswith("trigger")):
             print(line, flush=True)
+        if line.startswith("trigger"):
+            m = RE_TRIGGER.search(line)
+            if m:
+                idx = int(m.group(1))
+                shot_i = 1
+                if cur is not None and cur["entity"] == idx:
+                    cur["trigger_shots"] = cur.get("trigger_shots", 0) + 1
+                    shot_i = cur["trigger_shots"]
+                pawn_b, hp_b, life_b, team_b = (None, None, 0, 0)
+                if mem is not None and client is not None:
+                    pawn_b, hp_b, life_b, team_b = read_bot(mem, client, idx)
+                rec = {
+                    "entity": idx, "name": cur["name"] if (cur and cur["entity"] == idx) else "?",
+                    "team": team_b or (cur.get("team", 0) if cur else 0),
+                    "weapon": m.group(4), "miss_pred": "nao", "source": "triggerbot",
+                    "shot_in_engagement": shot_i, "hp_before": hp_b, "hp_after": hp_b,
+                    "life_after": life_b, "dead": False, "hit": False, "dmg": 0,
+                    "headshot_kill": False, "t": round(now - t0, 3), "t_mono": time.monotonic(),
+                    "dist_m": float(m.group(2)), "hitchance": float(m.group(3)),
+                    "pawn_before": pawn_b, "resolved": False,
+                }
+                shots.append(rec)
+                pending_triggers.append(rec)
+                if pawn_b is None or life_b != 0 or (hp_b is not None and hp_b <= 0):
+                    rec["resolved"] = True
+                last_event = now
+                print("[%6.2fs] trigger fire eng=%d idx=%d %s arma=%s dist=%sm hitchance=%s" % (
+                    now - t0, eng_seq, idx, rec["name"], rec["weapon"], m.group(2), m.group(3)), flush=True)
+            return
         if line.startswith("engaja"):
             eng_seq += 1
             m = RE_ENGAJA.search(line)
@@ -335,7 +519,7 @@ def main():
                 cur = {
                     "seq": eng_seq, "entity": int(m.group(1)), "name": m.group(2).strip(), "hp": int(m.group(3)),
                     "weapon": m.group(6), "miss_pred": m.group(8), "fired": False,
-                    "acquire_ms": None, "final_error_deg": None, "team": 0,
+                    "acquire_ms": None, "final_error_deg": None, "team": 0, "trigger_shots": 0,
                 }
                 eng_active = True
                 last_event = now
@@ -354,9 +538,11 @@ def main():
             if m:
                 idx = int(m.group(1))
                 if cur is not None and idx == cur["entity"] and not cur["fired"] and mem is not None:
-                    cur["fired"] = True
                     cur["acquire_ms"] = float(m.group(3))
                     cur["final_error_deg"] = float(m.group(4))
+                    if mode == "trigger":
+                        return
+                    cur["fired"] = True
                     if delay_ms > 0:
                         time.sleep(delay_ms / 1000.0)
                     fire_burst()
@@ -375,8 +561,16 @@ def main():
             except queue.Empty:
                 pass
             now = time.monotonic()
+            resolve_pending_triggers(now)
+            if mode == "trigger" and eng_active and (now - last_event) > 1.2:
+                # Triggerbot sem disparo (ex.: aliado na frente do alvo ou
+                # alvo sem ident): pan curto tira o alvo do FOV e libera o core.
+                if pid is not None and foreground_pid() == pid:
+                    send_mouse(0x0001, 1800, 0)
+                eng_active = False
+                last_end = now
             # Engajamento travado sem eventos ha muito tempo: solta o estado.
-            if eng_active and not (cur and not cur["fired"]) and (now - last_event) > 0.8:
+            elif eng_active and not (cur and not cur["fired"]) and (now - last_event) > 0.8:
                 # tiro unico ja saiu e o bot continua vivo: solta o alvo e
                 # volta a varrer (o pan tira o alvo do FOV e fecha o engajamento).
                 eng_active = False
@@ -396,9 +590,10 @@ def main():
         except Exception:
             proc.kill()
 
-    first = [s for s in shots if s["shot_in_engagement"] == 1]
+    first = [s for s in shots if s.get("shot_in_engagement") == 1]
     print("\n==== BENCH RESUMO ====")
-    print("engajamentos=%d tiros=%d hits=%d misses=%d kills=%d headshot_kills=%d body_hits=%d" % (
+    print("modo=%s engajamentos=%d tiros=%d hits=%d misses=%d kills=%d headshot_kills=%d body_hits=%d" % (
+        mode,
         len(set(s["entity"] for s in first)),
         len(shots),
         sum(1 for s in shots if s["hit"]),
@@ -407,17 +602,27 @@ def main():
         sum(1 for s in shots if s["headshot_kill"]),
         sum(1 for s in shots if s["hit"] and not s["dead"]),
     ))
+    first_err = [s["final_error_deg"] for s in first if s.get("final_error_deg") is not None]
+    first_acq = [s["acquire_ms"] for s in first if s.get("acquire_ms") is not None]
     print("primeiro_tiro: n=%d hits=%d headkills=%d err_medio=%.3fdeg acquire_medio=%.0fms" % (
         len(first),
         sum(1 for s in first if s["hit"]),
         sum(1 for s in first if s["headshot_kill"]),
-        (sum(s["final_error_deg"] for s in first) / len(first)) if first else 0.0,
-        (sum(s["acquire_ms"] for s in first) / len(first)) if first else 0.0,
+        (sum(first_err) / len(first_err)) if first_err else 0.0,
+        (sum(first_acq) / len(first_acq)) if first_acq else 0.0,
     ))
+    trig = [s for s in shots if s.get("source") == "triggerbot"]
+    if trig:
+        print("triggerbot: tiros=%d hits=%d kills=%d dist_media=%.1fm hitchance_medio=%.2f" % (
+            len(trig), sum(1 for s in trig if s["hit"]), sum(1 for s in trig if s["dead"]),
+            sum(float(s.get("dist_m", 0.0)) for s in trig) / len(trig),
+            sum(float(s.get("hitchance", 0.0)) for s in trig) / len(trig),
+        ))
     print("scanner: sends=%d fg_fail=%d" % (scan_sends, scan_fg_fail))
     out_path.parent.mkdir(parents=True, exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as f:
-        json.dump({"cmd": cmd, "shots": shots, "lines": lines[-80:]}, f, indent=2, ensure_ascii=False)
+        json.dump({"cmd": cmd, "mode": mode, "burst_ms": burst_ms if mode == "burst" else None,
+                   "shots": shots, "lines": lines[-80:]}, f, indent=2, ensure_ascii=False)
     print("json:", out_path)
 
 

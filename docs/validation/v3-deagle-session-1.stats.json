@@ -1,0 +1,232 @@
+{
+  "assist": {
+    "rcs": {
+      "active_ticks": 0,
+      "compensated_deg": 0.0,
+      "enabled": true,
+      "events": 0,
+      "sends": 0,
+      "strength": 1.0
+    },
+    "scope": {
+      "armed_ticks": 0,
+      "clicks": 0,
+      "mode": "auto",
+      "releases": 0
+    },
+    "triggerbot": {
+      "armed_ticks": 0,
+      "denied_cooldown": 0,
+      "denied_distance": 0,
+      "denied_hitchance": 0,
+      "denied_scope": 0,
+      "enabled": false,
+      "fires": 0,
+      "on_target_ticks": 0,
+      "releases": 0
+    }
+  },
+  "bone": "head",
+  "build": 27459479,
+  "counters": {
+    "inputs_suppressed": 0,
+    "send_failures": 0,
+    "sends": 64,
+    "target_switches": 2,
+    "target_ticks": 375,
+    "ticks": 1000,
+    "weapon_ticks": {
+      "ak": 0,
+      "awp": 0,
+      "deagle": 1000,
+      "m4": 0,
+      "other": 0,
+      "pistol": 0,
+      "ssg": 0
+    }
+  },
+  "duration_s": 8.0,
+  "ended_at": "2026-12-30T03:07:48Z",
+  "engagements": [
+    {
+      "aborted": false,
+      "acquire_ms": 281.0,
+      "end_ms": 27163734,
+      "entity_index": 373,
+      "final_error_deg": 0.11132457107305527,
+      "final_goal_error_deg": 0.11132457107305527,
+      "fov_at_acquire_deg": 0.21670480072498322,
+      "initial_error_deg": 0.2860800623893738,
+      "jitter_deg": 0.2199999988079071,
+      "locked": false,
+      "miss": false,
+      "move_ms": 78.0,
+      "move_time_planned_ms": 70.0,
+      "overshoot_deg": 0.004291201010346413,
+      "overshoot_pct": 1.5,
+      "path_deg": 0.41388267278671265,
+      "reaction_ms": 203.0,
+      "reaction_sampled_ms": 196.57839965820313,
+      "settle_ms": 27163718,
+      "settled": true,
+      "start_ms": 27163437,
+      "stop_radius_deg": 0.10000000149011612,
+      "weapon": "deagle"
+    },
+    {
+      "aborted": false,
+      "acquire_ms": 312.0,
+      "end_ms": 27164437,
+      "entity_index": 463,
+      "final_error_deg": 0.0253438763320446,
+      "final_goal_error_deg": 0.0253438763320446,
+      "fov_at_acquire_deg": 3.6393256187438965,
+      "initial_error_deg": 3.578385829925537,
+      "jitter_deg": 0.2199999988079071,
+      "locked": true,
+      "miss": false,
+      "move_ms": 125.0,
+      "move_time_planned_ms": 115.67578887939453,
+      "overshoot_deg": 0.05367578566074371,
+      "overshoot_pct": 1.5,
+      "path_deg": 3.9388198852539063,
+      "reaction_ms": 172.0,
+      "reaction_sampled_ms": 157.8345947265625,
+      "settle_ms": 27164046,
+      "settled": true,
+      "start_ms": 27163734,
+      "stop_radius_deg": 0.10000000149011612,
+      "weapon": "deagle"
+    },
+    {
+      "aborted": false,
+      "acquire_ms": 281.0,
+      "end_ms": 27164890,
+      "entity_index": 351,
+      "final_error_deg": 0.015125310979783535,
+      "final_goal_error_deg": 0.015131044201552868,
+      "fov_at_acquire_deg": 0.8545500636100769,
+      "initial_error_deg": 0.8480967283248901,
+      "jitter_deg": 0.2199999988079071,
+      "locked": true,
+      "miss": false,
+      "move_ms": 78.0,
+      "move_time_planned_ms": 74.72145080566406,
+      "overshoot_deg": 0.012721450999379158,
+      "overshoot_pct": 1.5,
+      "path_deg": 1.214916706085205,
+      "reaction_ms": 188.0,
+      "reaction_sampled_ms": 177.77685546875,
+      "settle_ms": 27164718,
+      "settled": true,
+      "start_ms": 27164437,
+      "stop_radius_deg": 0.10000000149011612,
+      "weapon": "deagle"
+    },
+    {
+      "aborted": false,
+      "acquire_ms": 359.0,
+      "end_ms": 27168093,
+      "entity_index": 226,
+      "final_error_deg": 0.0875709056854248,
+      "final_goal_error_deg": 0.0875709056854248,
+      "fov_at_acquire_deg": 7.323058605194092,
+      "initial_error_deg": 7.235809326171875,
+      "jitter_deg": 0.2199999988079071,
+      "locked": true,
+      "miss": false,
+      "move_ms": 171.0,
+      "move_time_planned_ms": 170.53713989257813,
+      "overshoot_deg": 0.10853713750839233,
+      "overshoot_pct": 1.5,
+      "path_deg": 7.620765686035156,
+      "reaction_ms": 172.0,
+      "reaction_sampled_ms": 166.25250244140625,
+      "settle_ms": 27167937,
+      "settled": true,
+      "start_ms": 27167578,
+      "stop_radius_deg": 0.10000000149011612,
+      "weapon": "deagle"
+    },
+    {
+      "aborted": false,
+      "acquire_ms": 406.0,
+      "end_ms": 27171437,
+      "entity_index": 351,
+      "final_error_deg": 0.007251325529068708,
+      "final_goal_error_deg": 0.007249704096466303,
+      "fov_at_acquire_deg": 7.817255973815918,
+      "initial_error_deg": 7.876235485076904,
+      "jitter_deg": 0.2199999988079071,
+      "locked": true,
+      "miss": false,
+      "move_ms": 188.0,
+      "move_time_planned_ms": 180.14352416992188,
+      "overshoot_deg": 0.11814352869987488,
+      "overshoot_pct": 1.5,
+      "path_deg": 8.374602317810059,
+      "reaction_ms": 203.0,
+      "reaction_sampled_ms": 188.20054626464844,
+      "settle_ms": 27170515,
+      "settled": true,
+      "start_ms": 27170109,
+      "stop_radius_deg": 0.10000000149011612,
+      "weapon": "deagle"
+    }
+  ],
+  "fov": {
+    "max": 7.826966762542725,
+    "mean": 1.5643906094084183,
+    "min": 0.0
+  },
+  "fov_limit_deg": 8.0,
+  "mode": "live",
+  "mouse": {
+    "calibrated": true,
+    "counts_per_degree_x": -36.363624572753906,
+    "counts_per_degree_y": 36.3636360168457
+  },
+  "pid": 17320,
+  "schema": 2,
+  "seed": 3911810559550880521,
+  "started_at": "2026-12-30T03:07:40Z",
+  "target_mode": "crosshair",
+  "totals": {
+    "aborted": 0,
+    "acquire_ms": {
+      "max": 406.0,
+      "mean": 327.79998779296875,
+      "median": 312.0,
+      "min": 281.0,
+      "p95": 396.6000061035156
+    },
+    "engagements": 5,
+    "final_error_deg": {
+      "max": 0.11132457107305527,
+      "mean": 0.049323197454214096,
+      "median": 0.0253438763320446
+    },
+    "miss_rate": 0.0,
+    "misses": 0,
+    "move_ms": {
+      "max": 188.0,
+      "mean": 128.0
+    },
+    "on_target_rate": 1.0,
+    "overshoot_deg": {
+      "mean": 0.05947382003068924
+    },
+    "path_deg": {
+      "mean": 4.312597274780273,
+      "median": 3.9388198852539063
+    },
+    "reaction_ms": {
+      "max": 203.0,
+      "mean": 187.60000610351563,
+      "min": 172.0
+    },
+    "settled": 5,
+    "settled_rate": 1.0
+  },
+  "weapon_final": "deagle"
+}

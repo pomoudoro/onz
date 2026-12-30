@@ -18,11 +18,32 @@ struct SessionCounters {
     uint64_t sends = 0;
     uint64_t send_failures = 0;
     uint64_t inputs_suppressed = 0;
-    uint64_t weapon_ticks[6] = {0, 0, 0, 0, 0, 0};
+    uint64_t weapon_ticks[kWeaponProfileCount + 1] = {};  // AK..Deagle + Other
     double fov_sum = 0.0;
     float fov_min = 0.0f;
     float fov_max = 0.0f;
     bool have_fov = false;
+
+    // RCS (punch / m_vecCsViewPunchAngle)
+    uint64_t rcs_ticks = 0;
+    uint64_t rcs_events = 0;
+    uint64_t rcs_sends = 0;
+    double rcs_deg_sum = 0.0;
+
+    // Scope (AWP/SSG)
+    uint64_t scope_ticks = 0;
+    uint64_t scope_clicks = 0;
+    uint64_t scope_releases = 0;
+
+    // Triggerbot (m_iIDEntIndex)
+    uint64_t trigger_ticks = 0;
+    uint64_t trigger_on_target_ticks = 0;
+    uint64_t trigger_fires = 0;
+    uint64_t trigger_releases = 0;
+    uint64_t trigger_denied_distance = 0;
+    uint64_t trigger_denied_hitchance = 0;
+    uint64_t trigger_denied_scope = 0;
+    uint64_t trigger_denied_cooldown = 0;
 };
 
 struct SessionReport {
@@ -40,6 +61,10 @@ struct SessionReport {
     bool calibrated = false;
     float counts_per_degree_x = 0.0f;
     float counts_per_degree_y = 0.0f;
+    bool rcs_enabled = false;
+    float rcs_strength = 0.0f;
+    std::string scope_mode = "noscope";
+    bool triggerbot_enabled = false;
     SessionCounters counters;
     std::vector<EngagementRecord> engagements;
 };

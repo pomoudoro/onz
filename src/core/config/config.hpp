@@ -4,6 +4,7 @@
 #include "core/human/human.hpp"
 #include "core/target/target.hpp"
 
+#include <array>
 #include <filesystem>
 #include <string>
 
@@ -27,15 +28,53 @@ struct MouseSettings {
     int calibration_build = 0;
 };
 
+enum class ScopeMode {
+    Auto,     // autoscope: alterna botao direito para o zoom alvo enquanto ha alvo
+    Scope,    // so mira/dispara com luneta aberta (nao pressiona botao direito)
+    Noscope,  // nunca pressiona botao direito; mira/dispara no estado atual
+};
+
+const char* scope_mode_name(ScopeMode mode);
+bool parse_scope_mode(const std::string& s, ScopeMode& out);
+
+struct RcsSettings {
+    bool enabled = true;
+    float strength = 1.0f;       // k: fracao do delta de punch compensada
+    float max_step_deg = 15.0f;  // clamp por eixo por tick (seguranca)
+    float tail_ms = 400.0f;      // continua compensando a recuperacao do punch apos a rajada
+    std::array<bool, kWeaponProfileCount> per_weapon{};
+};
+
+struct ScopeSettings {
+    ScopeMode mode = ScopeMode::Auto;
+    int zoom = 1;                    // 1 ou 2
+    float toggle_cooldown_ms = 300.0f;  // CS2 ignora 2o toggle < ~255ms depois do primeiro
+    float hold_ms = 50.0f;              // RIGHTDOWN->RIGHTUP; CS2 aplica o zoom na soltura
+    float release_ms = 250.0f;       // debounce antes de desfazer a luneta sem alvo
+};
+
+struct TriggerbotSettings {
+    bool enabled = false;  // default desligado
+    float delay_ms = 35.0f;
+    float hold_ms = 25.0f;
+    float cooldown_ms = 120.0f;
+    float max_distance_m = 60.0f;   // 0 = sem limite
+    float min_hitchance = 0.70f;    // 0..1
+    float accuracy_zero = 0.25f;    // m_fAccuracyPenalty que zera o hitchance aproximado
+};
+
 struct StatsSettings {
     std::string dir = "stats";
 };
 
 struct Config {
-    int version = 2;
+    int version = 3;
     AimSettings aim;
     MouseSettings mouse;
     HumanizerConfig humanizer;
+    RcsSettings rcs;
+    ScopeSettings scope;
+    TriggerbotSettings triggerbot;
     StatsSettings stats;
 };
 

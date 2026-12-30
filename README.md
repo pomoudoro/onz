@@ -18,7 +18,7 @@
 |---|---|
 | **S0** — destravar (toolchain, repo, `build.json`) | ✅ concluído |
 | **S1** — v0.1 só mira (`onz-core`) | ✅ concluído — S1.1–S1.10: gate 2 pontas + smoke 7/7, offsets 19 globais/39 campos, alvo/FOV/histerese, ossos, mira `SendInput` calibrada, humanizer v1, config/stats e 3 sessões offline (71.4% hits, 10 kills HS, reação 186 ms, aquisição 351 ms, erro 0.38°) |
-| **S2** — v0.2 cara de produto (`onz-panel`, `onz-hub`, RCS/spray, triggerbot, perfis finos por arma, AWP scope/noscope, ESP/skeleton) | 🔄 em andamento — S2.1 `onz-panel` ESP/skeleton validado; S2.2 mira precisa (humanizer v2 + lead + config v2) |
+| **S2** — v0.2 cara de produto (`onz-panel`, `onz-hub`, RCS/spray, triggerbot, perfis finos por arma, AWP scope/noscope, ESP/skeleton) | 🔄 em andamento — S2.1 `onz-panel` ESP/skeleton validado; S2.2 mira precisa (humanizer v2 + lead + config v2); S2.3 interno perfis por arma (AK/M4/AWP/SSG/pistol/Deagle) + RCS + scope auto + triggerbot validados offline (config v3) |
 | **S3** — v1.0 público + research (raycast/visibilidade, ...) | ⏳ |
 
 ## Arquitetura (B1)
@@ -51,7 +51,7 @@ Contratos invioláveis:
 ```text
 CMakeLists.txt / CMakePresets.json   build x64 (Ninja + MSVC 14.44, /MT)
 offsets/builds/27459479/build.json   build alvo: hashes, steam.inf, manifest
-config/default.json                  config versionada (perfis, humanizer)
+config/default.json                  config versionada (perfis, humanizer, RCS/scope/triggerbot)
 tools/devshell.ps1                   inicializa MSVC + Windows SDK na sessão
 tools/bootstrap_sdk.ps1              Windows SDK C++ via NuGet (sem admin)
 tools/build_offsets.py               pipeline de offsets (S1.3b)
@@ -59,9 +59,10 @@ tools/validate_offline.py            harness externo de validação em bots (for
 src/core/                            onz-core.exe (C++20, Win32, namespace onz::)
   mem/ proc/ gate/ offsets/          leitura read-only, gate de disco + runtime
   entities/ target/ aim/ human/      pawns/ossos/armas, seleção, SendInput, humanizer
+  assist/                            RCS, scope controller (AWP/SSG) e triggerbot
   config/ stats/                     config JSON e estatísticas de sessão
 docs/offsets.md                      pipeline/REA dos offsets da build
-docs/validation.md                   evidência das sessões offline (S1.10 e S2.2)
+docs/validation.md                   evidência das sessões offline (S1.10, S2.2 e S2.3)
 third_party/nlohmann/                JSON (MIT)
 ```
 
@@ -110,19 +111,38 @@ O `--calibrate` grava no override/`ONZ_CONFIG` ou em `config/local.json`.
   `aim.ignore_teammates=true` (default), **nunca mira/gruda em aliado**. O smoke
   `--verify` passo 6 mostra `lado`, `aliados` e `inimigos`.
 - **Humanizer v2 (precisão):** perfis por classe de arma (`ak`, `m4`, `awp`,
-  `ssg`, `pistol`) com reação 150–300 ms, ease-out, jitter inicial que decai a
-  zero, overshoot, stop radius apertado (0.10–0.15°), `miss_pct=0` e tempo de
-  movimento; estados Idle/Reacting/Moving/Correcting/Locked com correção
-  proporcional (`correction_gain=0.55`) e tracking fino contínuo no lock.
+  `ssg`, `pistol`, `deagle`, `other`) com reação 150–300 ms, ease-out, jitter
+  inicial que decai a zero, overshoot, stop radius apertado (0.09–0.13°),
+  `miss_pct=0` e tempo de movimento; estados Idle/Reacting/Moving/Correcting/Locked
+  com correção proporcional (`correction_gain=0.55`) e tracking fino contínuo no
+  lock. `aim.enabled=false` desliga de fato o movimento (modo triggerbot-only).
 - **Mira:** FOV 8° com histerese `1.35×` e margem de troca `0.75°` (modos
   `crosshair`, `distance`, `lowest_hp`), osso `head`/`neck`/`chest` com fallback
   pela origem, `tick_hz=125`, `aim.lead_ms=20` (predição de velocidade angular
   do alvo com EMA; alvo parado não desloca), acumulador fracionário de mouse e
   guarda de foco (PID em primeiro plano; SendInput suprimido se o CS2 perder o
   foco).
-- **Config v2:** `version: 2` adiciona `aim.lead_ms` e os perfis de precisão.
-  Um `local.json` antigo (`version: 1`) tem o bloco `humanizer` v1 descartado
-  no load (mantendo mouse/calibração e `aim`) e herda os defaults v2.
+- **RCS, scope e triggerbot (config v3):**
+  - **RCS:** compensa `m_vecCsViewPunchAngle` por delta (`-Δpunch × strength`,
+    `k=1.00`, passo máx. 15°), com cauda `tail_ms=400`, cpd escalado pelo zoom e
+    armas por classe (`rcs.weapons.ak/m4=true` por default; AWP/SSG/pistol/deagle
+    desligados). Stats registram eventos, sends, ticks ativos e graus compensados.
+  - **Scope auto (AWP/SSG):** `scope.mode=auto|scope|noscope`, `zoom=1`,
+    `toggle_cooldown_ms=300`, `hold_ms=50`, `release_ms=250`; o `ScopeController`
+    só clica quando o estado observado pede troca (`is_scoped ? zoom != desejado :
+    desejado > 0 && zoom == 0`), espera mudança de `m_zoomLevel` (timeout 450 ms)
+    e solta o botão direito em perda de foco/saída. No AWP/SSG, desfoçar de zoom=1
+    exige 2 cliques válidos (1→2→0). A mira em sniper é gateada por
+    `ScopeStep.allowed`.
+  - **Triggerbot:** `triggerbot.enabled=false` por default; quando ligado valida
+    `m_iIDEntIndex` resolvido para pawn inimigo vivo, distância (`max_distance_m=60`),
+    hitchance por `m_fAccuracyPenalty` (`min_hitchance=0.70`, `accuracy_zero=0.25`)
+    e `scope_allowed`; atraso 35 ms → botão esquerdo down → hold 25 ms → up,
+    cooldown 120 ms, com release forçado em perda de foco, desligamento e saída.
+- **Config v3:** `version: 3` adiciona `rcs`, `scope` e `triggerbot` e o perfil
+  `deagle`. Migração v2→v3 preserva `mouse`/calibração e `aim` e herda os
+  defaults v3; `local.json` v1/v2 continua compatível. `stats` schema 2 inclui
+  `assist` (RCS/scope/triggerbot) e `weapon_ticks[7]`.
 
 ## Estatísticas e validação
 
@@ -141,8 +161,17 @@ Validação S2.2 (3 × 20 s, `cs2_aim` offline, AK-47 em 100% dos ticks, humaniz
 reação média 184.6 ms (156–234), aquisição média 365.4 ms, erro final médio 0.052°
 (máx 0.114°), 0 falhas de leitura, 0 sends falhos**. O único miss (22.6 m, erro de
 mira 0.070°) ficou dentro da dispersão intrínseca do primeiro tiro da AK.
-Metodologia, tabelas por sessão e limites em [docs/validation.md](docs/validation.md);
-evidência bruta em `docs/validation/`.
+
+Validação S2.3 (config v3, `cs2_aim` offline, painel conferido antes de cada
+sessão, 6 armas + 2 sessões triggerbot): **54 tiros de mira com 53 hits (98,1%)**
+— AWP 5/5 (5 HS, scope auto 15/15 cliques), SSG 08 6/6 (6 HS, 9/9), AK-47 burst
+900 ms 15/15 (RCS 7 eventos/24,18°), M4A1-S burst 900 ms 14/14 (RCS 5 eventos/9,27°),
+USP-S 9/9 (8 HS), Deagle 5/4 (4 HS, 1 miss atribuído à penalidade pós-tiro);
+**triggerbot: AK 23 disparos/22 hits/7 kills (RCS 4 eventos/10,36°), AWP+autoscope
+7 disparos/6 hits/6 kills HS**, 0 falhas de leitura/sends, 0 suprimidos, 0 cliques
+de scope engolidos; total S2.3 **84 tiros/81 hits (96,4%)**. Metodologia, tabelas
+por sessão e limites em [docs/validation.md](docs/validation.md); evidência bruta
+em `docs/validation/`.
 
 Contrato do gate: **disco** = tamanho + sha256 de `cs2.exe`, `client.dll`,
 `engine2.dll` e `csgo/steam.inf` contra `offsets/builds/27459479/build.json` +

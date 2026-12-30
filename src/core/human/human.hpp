@@ -16,13 +16,19 @@ enum class WeaponClass : int {
     AWP = 2,
     SSG = 3,
     Pistol = 4,
-    Other = 5,
+    Deagle = 5,
+    Other = 6,
 };
 
-inline constexpr int kWeaponProfileCount = 5;  // AK, M4, AWP, SSG, Pistol (Other usa base)
+inline constexpr int kWeaponProfileCount = 6;  // AK, M4, AWP, SSG, Pistol, Deagle (Other usa base)
 
 const char* weapon_class_name(WeaponClass c);
 WeaponClass weapon_class_from_def_index(int def_index);
+bool weapon_class_is_sniper(WeaponClass c);
+
+// Fator de escala dos counts/grau sob luneta, medido em runtime na build
+// 27459479: zoom 1 = 2.25x para AWP/SSG; zoom 2 = 9x (AWP) e 6x (SSG).
+float zoom_sensitivity_factor(WeaponClass c, int zoom_level);
 
 struct HumanParams {
     float reaction_ms = 180.0f;  // media da reacao (default do plano)

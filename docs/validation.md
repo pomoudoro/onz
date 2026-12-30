@@ -151,3 +151,161 @@ mesmo perfil humano de reação (156–234 ms).
   AWP/SSG (auto/scope/noscope) é o próximo bloco do S2.
 - **Sem RCS/triggers:** continua 1 clique por engajamento no primeiro `travado`; o
   automatismo de tiro/recuperação de recuo ainda não existe nesta etapa.
+
+---
+
+# Validação offline — S2.3 (perfis por arma, RCS, scope e triggerbot)
+
+Data: 2026-12-30 · alvo: CS2 build `27459479` (Patch 1.42.0.2, `dwBuildNumber=14202`)
+Core: `onz-core 0.1.0` · config `version: 3` · SO: Windows x64
+
+## Mudanças avaliadas
+
+- **Perfis por classe de arma:** `humanizer` v2 ganhou perfil `deagle` e perfis
+  finos por classe (`ak`, `m4`, `awp`, `ssg`, `pistol`, `deagle` + `other`), com
+  stop radius 0.10° (AK/M4/AWP/Deagle), 0.09° (SSG) e 0.13° (pistola), jitter
+  decaindo a zero em `Correcting`/`Locked`, `miss_pct=0` e `lead_ms=20`. O stats
+  passou a registrar `weapon_ticks[7]`.
+- **RCS:** lê `m_vecCsViewPunchAngle` (`CPlayer_CameraServices` +0x48) e compensa
+  por delta (`-Δpunch × strength`, `k=1.00`, passo máximo 15°), apenas na classe
+  armada (`rcs.weapons.ak/m4=true` por default), com cauda `tail_ms=400` e cpd
+  escalado pelo zoom; envia passo próprio (`rcs_sends`) antes do humanizer e mede
+  `compensated_deg`.
+- **Scope mode (auto):** `ScopeController` para AWP/SSG com zoom desejado 1,
+  `toggle_cooldown_ms=300`, `hold_ms=50`, `release_ms=250`, `pending_` aguardando
+  mudança observada de `m_zoomLevel` (timeout 450 ms). O clique só ocorre quando
+  `ws.is_scoped ? (zoom != desejado) : (desejado > 0 && zoom == 0)`, evitando
+  cliques engolidos durante o bolt/re-scope automático do jogo; desfoque a partir
+  de zoom=1 usa 2 cliques válidos (1→2→0). A mira em sniper só é liberada quando
+  `ScopeStep.allowed` está ativo (modos Auto/Scope) e `aim.enabled` gateia de fato
+  o movimento da mira.
+- **Triggerbot:** default **desligado**; valida `m_iIDEntIndex` resolvido para pawn
+  inimigo vivo (`team != local`, `alive`, `health > 0`), distância ≤60 m e
+  hitchance `clamp(1 − accuracy_penalty/0.25, 0, 1)` ≥0.70; atraso 35 ms → botão
+  esquerdo down → hold 25 ms → up, cooldown 120 ms. O `scope_allowed` do modo
+  sniper também gateia o disparo (`denied_scope`). Releases forçados em perda de
+  foco, desligamento, saída do loop e no `--stats`.
+- **Config v3:** seções novas `rcs`, `scope` e `triggerbot`; migração v2→v3
+  preserva `mouse`/calibração e `aim` e herda os defaults v3. `default.json` v3:
+  RCS ligado em AK/M4, scope auto com cooldown 300 ms, triggerbot desligado.
+- **Harness e painel:** `validate_offline.py` subiu `respawn_guard` de 6 s para 9 s
+  (proteção de spawn do `cs2_aim` causou um tiro sem dano a 7,25 s pós-kill) e o
+  modo `trigger` ganhou pan anti-stall quando não há evento por 1,2 s. O
+  `onz-panel` passou a reafirmar `HWND_TOPMOST` ao transicionar para visível
+  (`overlay.cpp`): como o CS2 também é topmost, ao voltar para o primeiro plano o
+  jogo subia por cima do overlay e escondia o HUD; a correção foi validada nas
+  capturas de painel usadas antes das sessões.
+
+## Condições
+
+- **Mapa:** `cs2_aim` offline, 5×5 bots, local no lado T (`team=2`), inimigos CT
+  (`team=3`), 1920×1080, CS2 em foco (`fg_fail=0`, `inputs_suppressed=0`). Antes de
+  cada sessão de tiro o painel foi aberto com `--capture-visible` para conferir
+  arma/def, FOV, alvo/alcance e HP, e fechado em seguida.
+- **Armas:** trocadas via console offline (`give weapon_*` + `slot`/`use`) e
+  confirmadas por `weapon_probe.py` e pelo painel; AWP/SSG iniciadas em zoom=0 e
+  unscoped. A execução usa `config/local.json` v3 (cpd calibrado `(-36.364,+36.364)`,
+  `fov_deg=8.0`, `bone=head`, `target=crosshair`, `tick_hz=125`, `lead_ms=20`,
+  `scope.toggle_cooldown_ms=300`, RCS AK/M4 ligado, triggerbot desligado).
+- **Sessões triggerbot:** configs de bancada em `$env:TEMP\opencode\onz-trigger.json`
+  e `onz-trigger-scope.json` (`triggerbot.enabled=true`, delay 35 ms, hold 25 ms,
+  cooldown 120 ms, `max_distance_m=60`, `min_hitchance=0.70`, `accuracy_zero=0.25`,
+  scope auto); nos demais lotes `triggerbot.armed_ticks=0`.
+- **Harness:** `single` (1 clique no primeiro `travado`), `burst` (`--burst-ms 900`,
+  segurando LMB) e `trigger` (sem cliques; cada linha `trigger ...... disparo` é
+  resolvida por HP/`lifeState`).
+- **Evidência:** `docs/validation/v3-{awp,ssg,ak,m4,pistol,deagle}-session-1.{stats,shots}.json`
+  e `docs/validation/v3-trigger-{ak,awp}-session-1.{stats,shots}.json`.
+
+## Sessões de mira por arma
+
+| Arma (def) | Sessão | Modo | Dur. | Engaj. / travados | Tiros / hits / misses | Kills (HS) | Reação média (min–max) | Aquisição média / mediana / p95 | Erro final médio / máx (stats) | RCS (eventos / sends / graus) | Scope (cliques / releases) | Sends / falhas / suprim. |
+|---|---|---|---:|---|---:|---:|---|---|---|---|---|---|
+| AWP (9) | `v3-awp-session-1` | single | 20 s | 5 / 5 | 5 / 5 / 0 | 5 (5) | 228.2 ms (203–250) | 415.6 / 407 / 458.8 ms | 0.056° / 0.080° | — | 15 / 15 | 90 / 0 / 0 |
+| SSG 08 (40) | `v3-ssg-session-1` | single | 20 s | 6 / 6 | 6 / 6 / 0 | 6 (6) | 216.2 ms (172–250) | 403.5 / 429 / 461.3 ms | 0.053° / 0.084° | — | 9 / 9 | 117 / 0 / 0 |
+| AK-47 (7) | `v3-ak-session-1` | burst 900 ms | 20 s | 7 / 7 | 15 / 15 / 0 | 5 (2) | 169.7 ms (157–172) | 332.4 / 344 / 359.0 ms | 0.123° / 0.393° | 7 / 33 / 24.18° | — | 275 / 0 / 0 |
+| M4A1-S (60) | `v3-m4-session-1` | burst 900 ms | 20 s | 7 / 7 | 14 / 14 / 0 | 6 (3) | 187.6 ms (156–219) | 368.4 / 360 / 406.0 ms | 0.138° / 0.302° | 5 / 20 / 9.27° | — | 227 / 0 / 0 |
+| USP-S (61) | `v3-pistol-session-1` | single | 20 s | 9 / 9 | 9 / 9 / 0 | 9 (8) | 175.2 ms (156–203) | 340.4 / 344 / 360.0 ms | 0.067° / 0.123° | — | — | 165 / 0 / 0 |
+| Desert Eagle (1) | `v3-deagle-session-1` | single | 8 s | 5 / 5 | 5 / 4 / 1 | 4 (4) | 187.6 ms (172–203) | 327.8 / 312 / 396.6 ms | 0.049° / 0.111° | — | — | 64 / 0 / 0 |
+
+Leitura/processo em todas: 0 falhas de leitura, 0 `send_failures`, 0
+`inputs_suppressed`, 0 abortos; 2.499–2.500 ticks por sessão de 20 s (1.000 ticks
+na de 8 s), com `weapon_ticks` em 100% dos ticks na classe armada
+(`ak=2499`, `m4=2500`, `awp=2500`, `ssg=2500`, `pistol=2500`, `deagle=1000`).
+
+- **AWP/SSG (scope auto):** 15 cliques/15 releases para 5 kills no AWP (1 clique
+  para entrar em zoom=1 + 2 cliques 1→2→0 para desfoçar a cada kill) e 9/9 no SSG
+  08 (alguns ciclos são reaproveitados pelo re-scope automático entre kills). Em
+  todos os cliques houve mudança observada de `m_zoomLevel`; não houve clique
+  engolido. Um lote anterior de AWP (3 kills, `scope_cliques=11` com 3–4 cliques
+  por desfoque) motivou o gating por `m_bIsScoped` e foi descartado da evidência.
+- **AK/M4 (burst 900 ms + RCS):** RCS atuou na cauda de todas as rajadas (7
+  eventos/33 sends/24,18° no AK; 5/20/9,27° no M4; 680 e 488 ticks ativos). Todos
+  os tiros acertaram; 5 kills no AK (2 HS, 13 hits de corpo) e 6 no M4 (3 HS, 11
+  de corpo). O erro final médio sobe para 0,12–0,14° (máx 0,39°) porque a janela
+  inclui a cauda de RCS/spray, contra 0,05–0,07° das sessões single.
+- **USP-S:** 9 tiros/9 kills (8 HS e 1 finish de 47 HP); perfil `pistol` com stop
+  0.13°, 9 engajamentos todos travados.
+- **Desert Eagle:** 4 kills HS de 100 de dano; o único miss foi o 2º tiro (alvo
+  463, erro de tracking 0,019°) disparado 0,33 s após o 1º — compatível com a
+  penalidade de precisão pós-tiro da Deagle (o harness single clica no `travado`
+  sem consultar `accuracy_penalty`), não com erro de mira. Uma sessão anterior de
+  14 s foi descartada porque o mapa trocou a primária para SSG 08 no meio
+  (`weapon_ticks`: deagle 560 / ssg 1190); o lote oficial de 8 s manteve Deagle em
+  100% dos ticks.
+
+## Sessões triggerbot (sem clique do harness)
+
+| Sessão | Config | Arma | Dur. | Disparos / releases | Hits / misses | Kills (HS) | Dist. média | Hitchance médio | RCS (eventos / sends / graus) | Scope (cliques / releases) | Negados (cooldown / dist / hitchance / scope) |
+|---|---|---|---:|---:|---:|---:|---:|---:|---|---|---|
+| `v3-trigger-ak-session-1` | `onz-trigger.json` | AK-47 | 20 s | 23 / 23 | 22 / 1 | 7 (3) | 12.3 m | 0.97 (0.96–0.97) | 4 / 20 / 10.36° | — | 251 / 0 / 0 / 0 |
+| `v3-trigger-awp-session-1` | `onz-trigger-scope.json` | AWP | 20 s | 7 / 7 | 6 / 1 | 6 (6) | 11.9 m | 0.94 (0.78–0.97) | — | 12 / 12 | 0 / 0 / 33 / 33 |
+
+- **AK triggerbot:** 7 engajamentos travados (todos com humanizer atingindo
+  `Locked`), 23 disparos automáticos com 22 hits (95,7%) e 7 kills; RCS seguiu
+  ativo no spray (4 eventos, 10,36° em 748 ticks). `denied_cooldown=251` mostra o
+  cooldown de 120 ms segurando o ritmo (~0,20–0,33 s entre disparos). O único miss
+  (idx 394, 15,9 m, terceiro tiro da rajada, erro de lock 0,020°) é compatível com
+  dispersão de spray da AK; 0 denies de distância/hitchance/scope.
+- **AWP + autoscope + triggerbot:** o scope auto entrou e saiu 12/12 cliques sem
+  perda; o triggerbot disparou 7 vezes e matou 6 com HS de 100 (1 miss a 22,7 m).
+  `denied_scope=33` e `denied_hitchance=33` mostram o gating impedindo disparo
+  antes do scope/penalidade; um disparo passou com hitchance 0,78 e acertou. Como o
+  triggerbot mata o alvo antes de o humanizer atingir `Locked`, o stats marca os 7
+  engajamentos como `aborted` (settled=0) — as métricas de mira single não se
+  aplicam aqui; valem os contadores `assist.triggerbot`/`assist.scope`.
+- **Default desligado:** nos seis lotes de mira acima `triggerbot.armed_ticks=0`
+  com `config/local.json` v3 e `default.json` v3 (`triggerbot.enabled=false`).
+
+## Observações e limites do S2.3
+
+- **Bots do `cs2_aim`:** alvos majoritariamente parados; triggerbot e RCS foram
+  exercitados em alvos de distância curta/média (4,8–22,7 m) e rajadas curtas
+  (900 ms). Strafe/peek de jogador real, spray longo e troca de alvo sob fogo
+  ficam para validação em partida casual/comunidade VAC e para o S2.4/S3.
+- **Tiros e misses:** nos 54 tiros de mira (single/burst) foram 53 hits (98,1%)
+  e 1 miss (Deagle); nos 30 disparos de triggerbot, 28 hits (93,3%) e 2 misses
+  (1 AK, 1 AWP). Total S2.3: 84 tiros, 81 hits (96,4%), 3 misses. O miss da
+  Deagle (0,019°) e o da AK trigger (0,020°) ocorreram com erro de tracking
+  desprezível, atribuídos a dispersão/penalidade de tiro; o miss da AWP a 22,7 m
+  ocorreu com hitchance 0,96 logo após o ciclo de scope (erro de 0,137° no fim do
+  engajamento, dentro do hitbox da cabeça na distância) e também não indica erro
+  de tracking — a causa exata (dispersão pós-scope/movimento do alvo) não foi
+  isolada.
+- **RCS:** a primeira leitura ancora o punch corrente sem compensar o salto
+  inicial; há punch residual em repouso no mapa (observado entre −1° e −3° de
+  pitch em probes, variando com o estado da sessão). A compensação por delta e a
+  cauda de 400 ms funcionaram em AK/M4; não foi medida a precisão de spray em
+  rajadas longas (>1 s).
+- **Release em perda de foco/saída:** implementado por código e compilação —
+  `release_all()` no loop quando `!focused && mouse.any_down()`, releases dos
+  controllers `Triggerbot`/`ScopeController` quando `!ctx.focused`/desligados,
+  `reset()` e `release_all()` no encerramento; nos lotes gravados não houve perda
+  de foco (`fg_fail=0`, `suprimidos=0`), então o release em focus-loss não foi
+  exercitado como evidência ao vivo nesta rodada.
+- **Oclusão:** continua sem raycast real (S3); o triggerbot só dispara quando o
+  `m_iIDEntIndex` resolvido é o pawn inimigo vivo, o que naturalmente não ocorre
+  com cobertura entre a mira e o alvo; o harness ganhou pan anti-stall para não
+  travar quando um bot fica atrás de cobertura.
+- **Painel:** a correção de z-order em `overlay.cpp` só altera a exibição do
+  overlay; não toca leitura de memória, mira ou inputs.

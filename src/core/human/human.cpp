@@ -13,6 +13,7 @@ const char* weapon_class_name(WeaponClass c) {
         case WeaponClass::AWP: return "awp";
         case WeaponClass::SSG: return "ssg";
         case WeaponClass::Pistol: return "pistol";
+        case WeaponClass::Deagle: return "deagle";
         case WeaponClass::Other: return "other";
     }
     return "other";
@@ -27,6 +28,7 @@ WeaponClass weapon_class_from_def_index(int def_index) {
         case 9: return WeaponClass::AWP;
         case 40: return WeaponClass::SSG;
         case 1:   // Deagle
+            return WeaponClass::Deagle;
         case 2:   // Dual Berettas
         case 3:   // Five-SeveN
         case 4:   // Glock-18
@@ -39,6 +41,20 @@ WeaponClass weapon_class_from_def_index(int def_index) {
             return WeaponClass::Pistol;
         default: return WeaponClass::Other;
     }
+}
+
+bool weapon_class_is_sniper(WeaponClass c) { return c == WeaponClass::AWP || c == WeaponClass::SSG; }
+
+float zoom_sensitivity_factor(WeaponClass c, int zoom_level) {
+    if (zoom_level <= 0) return 1.0f;
+    if (c == WeaponClass::AWP) {
+        if (zoom_level == 1) return 2.25f;
+        if (zoom_level >= 2) return 9.0f;
+    } else if (c == WeaponClass::SSG) {
+        if (zoom_level == 1) return 2.25f;
+        if (zoom_level >= 2) return 6.0f;
+    }
+    return 1.0f;
 }
 
 HumanParams HumanizerConfig::params_for(WeaponClass w) const {

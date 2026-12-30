@@ -159,9 +159,21 @@ bool OverlayWindow::set_bounds(int screen_x, int screen_y, int width, int height
 
 void OverlayWindow::show(bool visible) {
     if (!hwnd_) return;
-    if (visible == visible_) return;
-    visible_ = visible;
-    ShowWindow(hwnd_, visible ? SW_SHOWNOACTIVATE : SW_HIDE);
+    if (!visible) {
+        if (!visible_ && !IsWindowVisible(hwnd_)) return;
+        visible_ = false;
+        ShowWindow(hwnd_, SW_HIDE);
+        return;
+    }
+    if (!visible_) {
+        ShowWindow(hwnd_, SW_SHOWNOACTIVATE);
+        // O CS2 tambem e topmost: ao voltar para o primeiro plano ele sobe acima do
+        // overlay e passa a esconder o HUD. Reafirmar HWND_TOPMOST na transicao
+        // para visivel mantem o overlay por cima sem roubar foco.
+        SetWindowPos(hwnd_, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+    }
+    visible_ = true;
 }
 
 Gdiplus::Graphics& OverlayWindow::begin_frame() {

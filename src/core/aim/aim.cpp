@@ -99,6 +99,17 @@ void MouseAccumulator::to_counts(float dyaw, float dpitch, const MouseSensitivit
     res_y = fy - static_cast<float>(dy);
 }
 
+MouseSensitivity scale_sensitivity(const MouseSensitivity& s, float factor) {
+    MouseSensitivity out = s;
+    if (std::isfinite(factor) && factor > 0.0f) {
+        out.counts_per_degree_x = s.counts_per_degree_x * factor;
+        out.counts_per_degree_y = s.counts_per_degree_y * factor;
+    }
+    return out;
+}
+
+SendInputMouse::~SendInputMouse() { (void)release_all(); }
+
 bool SendInputMouse::move_relative(int dx, int dy) {
     if (dx == 0 && dy == 0) return true;
     INPUT input{};
@@ -111,6 +122,42 @@ bool SendInputMouse::move_relative(int dx, int dy) {
     input.mi.dwExtraInfo = 0;
     const UINT sent = SendInput(1, &input, sizeof(INPUT));
     return sent == 1;
+}
+
+bool SendInputMouse::button(MouseButton which, bool down) {
+    const bool left = which == MouseButton::Left;
+    bool& state = left ? left_down_ : right_down_;
+    if (state == down) return true;
+    INPUT input{};
+    input.type = INPUT_MOUSE;
+    if (left) {
+        input.mi.dwFlags = down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP;
+    } else {
+        input.mi.dwFlags = down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP;
+    }
+    const UINT sent = SendInput(1, &input, sizeof(INPUT));
+    if (sent != 1) return false;
+    state = down;
+    return true;
+}
+
+bool SendInputMouse::is_down(MouseButton which) const noexcept {
+    return which == MouseButton::Left ? left_down_ : right_down_;
+}
+
+bool SendInputMouse::release_all() {
+    // Solta os dois botoes de forma incondicional (UP em botao ja solto e
+    // inofensivo): garante release mesmo se o estado local tiver divergido.
+    bool ok = true;
+    INPUT input{};
+    input.type = INPUT_MOUSE;
+    input.mi.dwFlags = MOUSEEVENTF_LEFTUP;
+    if (SendInput(1, &input, sizeof(INPUT)) != 1) ok = false;
+    input.mi.dwFlags = MOUSEEVENTF_RIGHTUP;
+    if (SendInput(1, &input, sizeof(INPUT)) != 1) ok = false;
+    left_down_ = false;
+    right_down_ = false;
+    return ok;
 }
 
 bool is_pid_foreground(DWORD pid) {

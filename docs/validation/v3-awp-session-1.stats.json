@@ -1,0 +1,232 @@
+{
+  "assist": {
+    "rcs": {
+      "active_ticks": 0,
+      "compensated_deg": 0.0,
+      "enabled": true,
+      "events": 0,
+      "sends": 0,
+      "strength": 1.0
+    },
+    "scope": {
+      "armed_ticks": 2500,
+      "clicks": 15,
+      "mode": "auto",
+      "releases": 15
+    },
+    "triggerbot": {
+      "armed_ticks": 0,
+      "denied_cooldown": 0,
+      "denied_distance": 0,
+      "denied_hitchance": 0,
+      "denied_scope": 0,
+      "enabled": false,
+      "fires": 0,
+      "on_target_ticks": 0,
+      "releases": 0
+    }
+  },
+  "bone": "head",
+  "build": 27459479,
+  "counters": {
+    "inputs_suppressed": 0,
+    "send_failures": 0,
+    "sends": 90,
+    "target_switches": 0,
+    "target_ticks": 263,
+    "ticks": 2500,
+    "weapon_ticks": {
+      "ak": 0,
+      "awp": 2500,
+      "deagle": 0,
+      "m4": 0,
+      "other": 0,
+      "pistol": 0,
+      "ssg": 0
+    }
+  },
+  "duration_s": 20.015,
+  "ended_at": "2026-12-30T02:56:28Z",
+  "engagements": [
+    {
+      "aborted": false,
+      "acquire_ms": 468.0,
+      "end_ms": 26471750,
+      "entity_index": 351,
+      "final_error_deg": 0.07312817871570587,
+      "final_goal_error_deg": 0.07318680733442307,
+      "fov_at_acquire_deg": 7.913261890411377,
+      "initial_error_deg": 7.999640941619873,
+      "jitter_deg": 0.1599999964237213,
+      "locked": true,
+      "miss": false,
+      "move_ms": 203.0,
+      "move_time_planned_ms": 192.9942626953125,
+      "overshoot_deg": 0.09599569439888,
+      "overshoot_pct": 1.2000000476837158,
+      "path_deg": 8.366415023803711,
+      "reaction_ms": 250.0,
+      "reaction_sampled_ms": 240.4713134765625,
+      "settle_ms": 26471593,
+      "settled": true,
+      "start_ms": 26471125,
+      "stop_radius_deg": 0.07999999821186066,
+      "weapon": "awp"
+    },
+    {
+      "aborted": false,
+      "acquire_ms": 406.0,
+      "end_ms": 26474250,
+      "entity_index": 373,
+      "final_error_deg": 0.03872112184762955,
+      "final_goal_error_deg": 0.03800806775689125,
+      "fov_at_acquire_deg": 5.95756196975708,
+      "initial_error_deg": 6.06725549697876,
+      "jitter_deg": 0.1599999964237213,
+      "locked": true,
+      "miss": false,
+      "move_ms": 172.0,
+      "move_time_planned_ms": 162.07608032226563,
+      "overshoot_deg": 0.07280706614255905,
+      "overshoot_pct": 1.2000000476837158,
+      "path_deg": 6.4054131507873535,
+      "reaction_ms": 219.0,
+      "reaction_sampled_ms": 213.7204132080078,
+      "settle_ms": 26474093,
+      "settled": true,
+      "start_ms": 26473687,
+      "stop_radius_deg": 0.07999999821186066,
+      "weapon": "awp"
+    },
+    {
+      "aborted": false,
+      "acquire_ms": 407.0,
+      "end_ms": 26478531,
+      "entity_index": 226,
+      "final_error_deg": 0.07988104969263077,
+      "final_goal_error_deg": 0.07977838069200516,
+      "fov_at_acquire_deg": 7.430939674377441,
+      "initial_error_deg": 7.446125507354736,
+      "jitter_deg": 0.1599999964237213,
+      "locked": true,
+      "miss": false,
+      "move_ms": 188.0,
+      "move_time_planned_ms": 184.13800048828125,
+      "overshoot_deg": 0.08935350924730301,
+      "overshoot_pct": 1.2000000476837158,
+      "path_deg": 7.823362827301025,
+      "reaction_ms": 203.0,
+      "reaction_sampled_ms": 200.17483520507813,
+      "settle_ms": 26478375,
+      "settled": true,
+      "start_ms": 26477968,
+      "stop_radius_deg": 0.07999999821186066,
+      "weapon": "awp"
+    },
+    {
+      "aborted": false,
+      "acquire_ms": 422.0,
+      "end_ms": 26483593,
+      "entity_index": 351,
+      "final_error_deg": 0.03721971437335014,
+      "final_goal_error_deg": 0.03721971437335014,
+      "fov_at_acquire_deg": 7.763668060302734,
+      "initial_error_deg": 7.703102111816406,
+      "jitter_deg": 0.1599999964237213,
+      "locked": true,
+      "miss": false,
+      "move_ms": 203.0,
+      "move_time_planned_ms": 188.2496337890625,
+      "overshoot_deg": 0.09243722259998322,
+      "overshoot_pct": 1.2000000476837158,
+      "path_deg": 7.947474479675293,
+      "reaction_ms": 219.0,
+      "reaction_sampled_ms": 201.60121154785156,
+      "settle_ms": 26483437,
+      "settled": true,
+      "start_ms": 26483015,
+      "stop_radius_deg": 0.07999999821186066,
+      "weapon": "awp"
+    },
+    {
+      "aborted": false,
+      "acquire_ms": 375.0,
+      "end_ms": 26486046,
+      "entity_index": 373,
+      "final_error_deg": 0.05017683282494545,
+      "final_goal_error_deg": 0.05016859993338585,
+      "fov_at_acquire_deg": 3.371619939804077,
+      "initial_error_deg": 3.290851354598999,
+      "jitter_deg": 0.1599999964237213,
+      "locked": true,
+      "miss": false,
+      "move_ms": 125.0,
+      "move_time_planned_ms": 117.65362548828125,
+      "overshoot_deg": 0.039490215480327606,
+      "overshoot_pct": 1.2000000476837158,
+      "path_deg": 3.4377856254577637,
+      "reaction_ms": 250.0,
+      "reaction_sampled_ms": 239.42007446289063,
+      "settle_ms": 26485890,
+      "settled": true,
+      "start_ms": 26485515,
+      "stop_radius_deg": 0.07999999821186066,
+      "weapon": "awp"
+    }
+  ],
+  "fov": {
+    "max": 7.9209980964660645,
+    "mean": 4.160118025908169,
+    "min": 0.0
+  },
+  "fov_limit_deg": 8.0,
+  "mode": "live",
+  "mouse": {
+    "calibrated": true,
+    "counts_per_degree_x": -36.363624572753906,
+    "counts_per_degree_y": 36.3636360168457
+  },
+  "pid": 17320,
+  "schema": 2,
+  "seed": 9707029350144050896,
+  "started_at": "2026-12-30T02:56:08Z",
+  "target_mode": "crosshair",
+  "totals": {
+    "aborted": 0,
+    "acquire_ms": {
+      "max": 468.0,
+      "mean": 415.6000061035156,
+      "median": 407.0,
+      "min": 375.0,
+      "p95": 458.79998779296875
+    },
+    "engagements": 5,
+    "final_error_deg": {
+      "max": 0.07988104969263077,
+      "mean": 0.055825378745794296,
+      "median": 0.05017683282494545
+    },
+    "miss_rate": 0.0,
+    "misses": 0,
+    "move_ms": {
+      "max": 203.0,
+      "mean": 178.1999969482422
+    },
+    "on_target_rate": 1.0,
+    "overshoot_deg": {
+      "mean": 0.0780167430639267
+    },
+    "path_deg": {
+      "mean": 6.796090126037598,
+      "median": 7.823362827301025
+    },
+    "reaction_ms": {
+      "max": 250.0,
+      "mean": 228.1999969482422,
+      "min": 203.0
+    },
+    "settled": 5,
+    "settled_rate": 1.0
+  },
+  "weapon_final": "awp"
+}

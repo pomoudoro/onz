@@ -58,7 +58,7 @@ std::string stats_timestamp() {
 json engagement_to_json(const EngagementRecord& r) {
     json j;
     j["entity_index"] = r.entity_index;
-    j["weapon"] = (r.weapon_class >= 0 && r.weapon_class <= 5)
+    j["weapon"] = (r.weapon_class >= 0 && r.weapon_class <= static_cast<int>(WeaponClass::Other))
                       ? weapon_class_name(static_cast<WeaponClass>(r.weapon_class))
                       : "other";
     j["miss"] = r.miss;
@@ -87,7 +87,7 @@ json engagement_to_json(const EngagementRecord& r) {
 
 json session_to_json(const SessionReport& report) {
     json j;
-    j["schema"] = 1;
+    j["schema"] = 2;
     j["mode"] = report.mode;
     j["build"] = report.build;
     j["pid"] = report.pid;
@@ -116,7 +116,31 @@ json session_to_json(const SessionReport& report) {
                        {"awp", c.weapon_ticks[2]},
                        {"ssg", c.weapon_ticks[3]},
                        {"pistol", c.weapon_ticks[4]},
-                       {"other", c.weapon_ticks[5]}}}};
+                       {"deagle", c.weapon_ticks[5]},
+                       {"other", c.weapon_ticks[6]}}}};
+    j["assist"] = {
+        {"rcs",
+         {{"enabled", report.rcs_enabled},
+          {"strength", report.rcs_strength},
+          {"active_ticks", c.rcs_ticks},
+          {"events", c.rcs_events},
+          {"sends", c.rcs_sends},
+          {"compensated_deg", c.rcs_deg_sum}}},
+        {"scope",
+         {{"mode", report.scope_mode},
+          {"armed_ticks", c.scope_ticks},
+          {"clicks", c.scope_clicks},
+          {"releases", c.scope_releases}}},
+        {"triggerbot",
+         {{"enabled", report.triggerbot_enabled},
+          {"armed_ticks", c.trigger_ticks},
+          {"on_target_ticks", c.trigger_on_target_ticks},
+          {"fires", c.trigger_fires},
+          {"releases", c.trigger_releases},
+          {"denied_distance", c.trigger_denied_distance},
+          {"denied_hitchance", c.trigger_denied_hitchance},
+          {"denied_scope", c.trigger_denied_scope},
+          {"denied_cooldown", c.trigger_denied_cooldown}}}};
     if (c.have_fov) {
         j["fov"] = {{"min", c.fov_min},
                     {"mean", c.target_ticks ? c.fov_sum / static_cast<double>(c.target_ticks) : 0.0},
@@ -236,6 +260,33 @@ void print_stats_json(const json& j) {
                  static_cast<unsigned long long>(counters.value("sends", 0ULL)),
                  static_cast<unsigned long long>(counters.value("send_failures", 0ULL)),
                  static_cast<unsigned long long>(counters.value("inputs_suppressed", 0ULL))));
+    if (j.contains("assist") && j["assist"].is_object()) {
+        const auto& as = j["assist"];
+        const auto& r = as.value("rcs", json::object());
+        const auto& s = as.value("scope", json::object());
+        const auto& tb = as.value("triggerbot", json::object());
+        log_info(fmt("assist ....... rcs=%s k=%.2f ticks=%llu eventos=%llu sends=%llu comp=%.2fdeg",
+                     r.value("enabled", false) ? "sim" : "nao", r.value("strength", 0.0f),
+                     static_cast<unsigned long long>(r.value("active_ticks", 0ULL)),
+                     static_cast<unsigned long long>(r.value("events", 0ULL)),
+                     static_cast<unsigned long long>(r.value("sends", 0ULL)),
+                     r.value("compensated_deg", 0.0)));
+        log_info(fmt("scope ........ modo=%s ticks=%llu cliques=%llu releases=%llu",
+                     s.value("mode", std::string("?")).c_str(),
+                     static_cast<unsigned long long>(s.value("armed_ticks", 0ULL)),
+                     static_cast<unsigned long long>(s.value("clicks", 0ULL)),
+                     static_cast<unsigned long long>(s.value("releases", 0ULL))));
+        log_info(fmt("triggerbot ... %s ticks=%llu no_alvo=%llu disparos=%llu releases=%llu negados(dist=%llu hitchance=%llu scope=%llu cooldown=%llu)",
+                     tb.value("enabled", false) ? "sim" : "nao",
+                     static_cast<unsigned long long>(tb.value("armed_ticks", 0ULL)),
+                     static_cast<unsigned long long>(tb.value("on_target_ticks", 0ULL)),
+                     static_cast<unsigned long long>(tb.value("fires", 0ULL)),
+                     static_cast<unsigned long long>(tb.value("releases", 0ULL)),
+                     static_cast<unsigned long long>(tb.value("denied_distance", 0ULL)),
+                     static_cast<unsigned long long>(tb.value("denied_hitchance", 0ULL)),
+                     static_cast<unsigned long long>(tb.value("denied_scope", 0ULL)),
+                     static_cast<unsigned long long>(tb.value("denied_cooldown", 0ULL))));
+    }
     const auto& t = j.at("totals");
     log_info(fmt("engajamentos . total=%d travados=%d abortados=%d misses=%d settled_rate=%.2f on_target=%.2f miss_rate=%.2f",
                  t.value("engagements", 0), t.value("settled", 0), t.value("aborted", 0), t.value("misses", 0),
@@ -273,10 +324,14 @@ void print_stats_json(const json& j) {
 std::string format_stats_line(const SessionReport& r) {
     const auto j = session_to_json(r);
     const auto& t = j.at("totals");
-    return fmt("resumo: engajamentos=%d travados=%d misses=%d on_target=%.0f%% reacao_media=%.0fms aquisicao_media=%.0fms erro_medio=%.2fdeg",
+    const auto& c = r.counters;
+    return fmt("resumo: engajamentos=%d travados=%d misses=%d on_target=%.0f%% reacao_media=%.0fms aquisicao_media=%.0fms erro_medio=%.2fdeg rcs_eventos=%llu scope_cliques=%llu trigger_disparos=%llu",
                t.value("engagements", 0), t.value("settled", 0), t.value("misses", 0),
                100.0 * t.value("on_target_rate", 0.0), t.at("reaction_ms").value("mean", 0.0f),
-               t.at("acquire_ms").value("mean", 0.0f), t.at("final_error_deg").value("mean", 0.0f));
+               t.at("acquire_ms").value("mean", 0.0f), t.at("final_error_deg").value("mean", 0.0f),
+               static_cast<unsigned long long>(c.rcs_events),
+               static_cast<unsigned long long>(c.scope_clicks),
+               static_cast<unsigned long long>(c.trigger_fires));
 }
 
 }  // namespace onz

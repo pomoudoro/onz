@@ -60,13 +60,39 @@ json params_to_json(const HumanParams& p) {
                 {"move_time_min_ms", p.move_time_min_ms}, {"move_time_max_ms", p.move_time_max_ms}};
 }
 
-const char* kWeaponKeys[kWeaponProfileCount] = {"ak", "m4", "awp", "ssg", "pistol"};
+const char* kWeaponKeys[kWeaponProfileCount] = {"ak", "m4", "awp", "ssg", "pistol", "deagle"};
 
 }  // namespace
 
+const char* scope_mode_name(ScopeMode mode) {
+    switch (mode) {
+        case ScopeMode::Auto: return "auto";
+        case ScopeMode::Scope: return "scope";
+        case ScopeMode::Noscope: return "noscope";
+    }
+    return "auto";
+}
+
+bool parse_scope_mode(const std::string& s, ScopeMode& out) {
+    const std::string v = lower(trim(s));
+    if (v == "auto" || v == "autoscope") {
+        out = ScopeMode::Auto;
+        return true;
+    }
+    if (v == "scope" || v == "scoped" || v == "somente_scope") {
+        out = ScopeMode::Scope;
+        return true;
+    }
+    if (v == "noscope" || v == "no_scope" || v == "off" || v == "desligado") {
+        out = ScopeMode::Noscope;
+        return true;
+    }
+    return false;
+}
+
 Config make_default_config() {
     Config c;
-    c.version = 2;
+    c.version = 3;
     c.aim.enabled = true;
     c.aim.tick_hz = 125.0f;
     c.aim.lead_ms = 20.0f;
@@ -89,20 +115,48 @@ Config make_default_config() {
     c.humanizer.base = default_params();
     const HumanParams base = c.humanizer.base;
 
-    // Perfil por arma (humanizer v2 / precisao): reacao 150-300 ms, ease
-    // ease-out, jitter inicial que decai ate zero, overshoot %, stop radius
-    // apertado, miss 0% (mira converge no ponto real).
+    // Perfis finos por arma (humanizer v2.3 / precisao): reacao 150-300 ms,
+    // ease ease-out, jitter inicial que decai ate zero, overshoot %, stop
+    // radius apertado por classe, miss 0% (mira converge no ponto real).
     HumanParams ak = base;
-    set_reaction(ak, 180.0f, 4.0f, 0.35f, 2.0f, 0.12f, 0.0f);
+    set_reaction(ak, 175.0f, 4.2f, 0.32f, 2.0f, 0.10f, 0.0f, 13.5f, 58.0f);
     HumanParams m4 = base;
-    set_reaction(m4, 175.0f, 4.2f, 0.32f, 2.0f, 0.12f, 0.0f);
+    set_reaction(m4, 170.0f, 4.4f, 0.30f, 1.8f, 0.10f, 0.0f, 13.8f, 58.0f);
     HumanParams awp = base;
-    set_reaction(awp, 230.0f, 5.0f, 0.18f, 1.5f, 0.10f, 0.0f, 16.0f, 65.0f);
+    set_reaction(awp, 225.0f, 5.0f, 0.16f, 1.2f, 0.08f, 0.0f, 16.0f, 65.0f);
     HumanParams ssg = base;
-    set_reaction(ssg, 210.0f, 4.5f, 0.20f, 1.5f, 0.10f, 0.0f, 15.0f, 62.0f);
+    set_reaction(ssg, 205.0f, 4.6f, 0.18f, 1.3f, 0.09f, 0.0f, 15.0f, 62.0f);
     HumanParams pistol = base;
-    set_reaction(pistol, 165.0f, 3.5f, 0.40f, 2.5f, 0.15f, 0.0f, 12.0f, 55.0f);
-    c.humanizer.per_weapon = {ak, m4, awp, ssg, pistol};
+    set_reaction(pistol, 160.0f, 3.6f, 0.38f, 2.3f, 0.13f, 0.0f, 12.0f, 55.0f);
+    HumanParams deagle = base;
+    set_reaction(deagle, 190.0f, 4.2f, 0.22f, 1.5f, 0.10f, 0.0f, 15.0f, 62.0f);
+    c.humanizer.per_weapon = {ak, m4, awp, ssg, pistol, deagle};
+
+    // RCS (punch / m_vecCsViewPunchAngle) default nas rifles de rajada.
+    c.rcs.enabled = true;
+    c.rcs.strength = 1.0f;
+    c.rcs.max_step_deg = 15.0f;
+    c.rcs.tail_ms = 400.0f;
+    c.rcs.per_weapon.fill(false);
+    c.rcs.per_weapon[static_cast<size_t>(WeaponClass::AK)] = true;
+    c.rcs.per_weapon[static_cast<size_t>(WeaponClass::M4)] = true;
+
+    // AWP/SSG: autoscope default no zoom 1.
+    c.scope.mode = ScopeMode::Auto;
+    c.scope.zoom = 1;
+    c.scope.toggle_cooldown_ms = 300.0f;
+    c.scope.hold_ms = 50.0f;
+    c.scope.release_ms = 250.0f;
+
+    // Triggerbot desligado por default (m_iIDEntIndex + delay/hold/cooldown).
+    c.triggerbot.enabled = false;
+    c.triggerbot.delay_ms = 35.0f;
+    c.triggerbot.hold_ms = 25.0f;
+    c.triggerbot.cooldown_ms = 120.0f;
+    c.triggerbot.max_distance_m = 60.0f;
+    c.triggerbot.min_hitchance = 0.70f;
+    c.triggerbot.accuracy_zero = 0.25f;
+
     c.stats.dir = "stats";
     return c;
 }
@@ -242,7 +296,7 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
         return false;
     }
     try {
-        Config c = make_default_config();  // v2
+        Config c = make_default_config();  // v3
         const int src_version = j.value("version", 1);
         if (j.contains("aim") && j["aim"].is_object()) {
             const auto& a = j["aim"];
@@ -289,8 +343,10 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
             c.humanizer.correction_gain = h.value("correction_gain", c.humanizer.correction_gain);
             if (h.contains("base")) {
                 c.humanizer.base = params_from_json(h["base"], c.humanizer.base);
-                // Perfis ausentes/incompletos herdam o base atual.
+                // Perfis ausentes/incompletos herdam o base atual. Na migracao
+                // v2 -> v3 o deagle (classe nova) mantem o perfil v3 default.
                 for (int i = 0; i < kWeaponProfileCount; ++i) {
+                    if (src_version < 3 && i == static_cast<int>(WeaponClass::Deagle)) continue;
                     const char* key = kWeaponKeys[i];
                     if (!h.contains("weapons") || !h["weapons"].contains(key)) {
                         c.humanizer.per_weapon[static_cast<size_t>(i)] = c.humanizer.base;
@@ -307,6 +363,44 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
                 }
             }
         }
+        // Config v2 -> v3: preserva mouse/calibracao, aim, humanizer v2 e stats;
+        // secoes novas (rcs/scope/triggerbot) ausentes entram com defaults v3.
+        if (j.contains("rcs") && j["rcs"].is_object()) {
+            const auto& r = j["rcs"];
+            c.rcs.enabled = r.value("enabled", c.rcs.enabled);
+            c.rcs.strength = r.value("strength", c.rcs.strength);
+            c.rcs.max_step_deg = r.value("max_step_deg", c.rcs.max_step_deg);
+            c.rcs.tail_ms = r.value("tail_ms", c.rcs.tail_ms);
+            if (r.contains("weapons") && r["weapons"].is_object()) {
+                for (int i = 0; i < kWeaponProfileCount; ++i) {
+                    const char* key = kWeaponKeys[i];
+                    if (r["weapons"].contains(key) && r["weapons"][key].is_boolean()) {
+                        c.rcs.per_weapon[static_cast<size_t>(i)] = r["weapons"][key].get<bool>();
+                    }
+                }
+            }
+        }
+        if (j.contains("scope") && j["scope"].is_object()) {
+            const auto& s = j["scope"];
+            if (s.contains("mode") && s["mode"].is_string()) {
+                ScopeMode m;
+                if (parse_scope_mode(s["mode"].get<std::string>(), m)) c.scope.mode = m;
+            }
+            c.scope.zoom = s.value("zoom", c.scope.zoom);
+            c.scope.toggle_cooldown_ms = s.value("toggle_cooldown_ms", c.scope.toggle_cooldown_ms);
+            c.scope.hold_ms = s.value("hold_ms", c.scope.hold_ms);
+            c.scope.release_ms = s.value("release_ms", c.scope.release_ms);
+        }
+        if (j.contains("triggerbot") && j["triggerbot"].is_object()) {
+            const auto& t = j["triggerbot"];
+            c.triggerbot.enabled = t.value("enabled", c.triggerbot.enabled);
+            c.triggerbot.delay_ms = t.value("delay_ms", c.triggerbot.delay_ms);
+            c.triggerbot.hold_ms = t.value("hold_ms", c.triggerbot.hold_ms);
+            c.triggerbot.cooldown_ms = t.value("cooldown_ms", c.triggerbot.cooldown_ms);
+            c.triggerbot.max_distance_m = t.value("max_distance_m", c.triggerbot.max_distance_m);
+            c.triggerbot.min_hitchance = t.value("min_hitchance", c.triggerbot.min_hitchance);
+            c.triggerbot.accuracy_zero = t.value("accuracy_zero", c.triggerbot.accuracy_zero);
+        }
         if (j.contains("stats") && j["stats"].is_object()) {
             c.stats.dir = j["stats"].value("dir", c.stats.dir);
         }
@@ -319,6 +413,19 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
         if (c.aim.target.bone != kBoneHead && c.aim.target.bone != kBoneNeck && c.aim.target.bone != kBoneChest) {
             c.aim.target.bone = kBoneHead;
         }
+        c.rcs.strength = clampf(c.rcs.strength, 0.0f, 2.0f);
+        c.rcs.max_step_deg = clampf(c.rcs.max_step_deg, 1.0f, 45.0f);
+        c.rcs.tail_ms = clampf(c.rcs.tail_ms, 0.0f, 2000.0f);
+        c.scope.zoom = c.scope.zoom < 1 ? 1 : (c.scope.zoom > 2 ? 2 : c.scope.zoom);
+        c.scope.toggle_cooldown_ms = clampf(c.scope.toggle_cooldown_ms, 20.0f, 2000.0f);
+        c.scope.hold_ms = clampf(c.scope.hold_ms, 10.0f, 250.0f);
+        c.scope.release_ms = clampf(c.scope.release_ms, 0.0f, 2000.0f);
+        c.triggerbot.delay_ms = clampf(c.triggerbot.delay_ms, 0.0f, 1000.0f);
+        c.triggerbot.hold_ms = clampf(c.triggerbot.hold_ms, 5.0f, 500.0f);
+        c.triggerbot.cooldown_ms = clampf(c.triggerbot.cooldown_ms, 0.0f, 2000.0f);
+        c.triggerbot.max_distance_m = clampf(c.triggerbot.max_distance_m, 0.0f, 500.0f);
+        c.triggerbot.min_hitchance = clampf(c.triggerbot.min_hitchance, 0.0f, 1.0f);
+        c.triggerbot.accuracy_zero = clampf(c.triggerbot.accuracy_zero, 0.001f, 10.0f);
         out = std::move(c);
         return true;
     } catch (const std::exception& e) {
@@ -361,6 +468,27 @@ bool save_config(const std::filesystem::path& path, const Config& cfg, std::stri
                           {"correction_gain", cfg.humanizer.correction_gain},
                           {"base", params_to_json(cfg.humanizer.base)},
                           {"weapons", weapons}};
+        json rcs_weapons = json::object();
+        for (int i = 0; i < kWeaponProfileCount; ++i) {
+            rcs_weapons[kWeaponKeys[i]] = cfg.rcs.per_weapon[static_cast<size_t>(i)];
+        }
+        j["rcs"] = {{"enabled", cfg.rcs.enabled},
+                    {"strength", cfg.rcs.strength},
+                    {"max_step_deg", cfg.rcs.max_step_deg},
+                    {"tail_ms", cfg.rcs.tail_ms},
+                    {"weapons", rcs_weapons}};
+        j["scope"] = {{"mode", scope_mode_name(cfg.scope.mode)},
+                      {"zoom", cfg.scope.zoom},
+                      {"toggle_cooldown_ms", cfg.scope.toggle_cooldown_ms},
+                      {"hold_ms", cfg.scope.hold_ms},
+                      {"release_ms", cfg.scope.release_ms}};
+        j["triggerbot"] = {{"enabled", cfg.triggerbot.enabled},
+                           {"delay_ms", cfg.triggerbot.delay_ms},
+                           {"hold_ms", cfg.triggerbot.hold_ms},
+                           {"cooldown_ms", cfg.triggerbot.cooldown_ms},
+                           {"max_distance_m", cfg.triggerbot.max_distance_m},
+                           {"min_hitchance", cfg.triggerbot.min_hitchance},
+                           {"accuracy_zero", cfg.triggerbot.accuracy_zero}};
         j["stats"] = {{"dir", cfg.stats.dir}};
         std::ofstream out(path, std::ios::binary | std::ios::trunc);
         if (!out) {

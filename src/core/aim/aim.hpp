@@ -12,17 +12,30 @@
 
 namespace onz {
 
-// Sink de movimento relativo do mouse. A implementacao real usa SendInput com
-// MOUSEEVENTF_MOVE (relativo); nada de escrita de memoria/angulos.
+enum class MouseButton { Left, Right };
+
+// Sink de mouse. A implementacao real usa SendInput com MOUSEEVENTF_MOVE
+// (relativo) e botoes esquerdo/direito; nada de escrita de memoria/angulos.
 class IMouseSink {
 public:
     virtual ~IMouseSink() = default;
     virtual bool move_relative(int dx, int dy) = 0;
+    virtual bool button(MouseButton which, bool down) = 0;
+    virtual bool release_all() = 0;
 };
 
 class SendInputMouse final : public IMouseSink {
 public:
+    ~SendInputMouse() override;
     bool move_relative(int dx, int dy) override;
+    bool button(MouseButton which, bool down) override;
+    bool release_all() override;
+    bool is_down(MouseButton which) const noexcept;
+    bool any_down() const noexcept { return left_down_ || right_down_; }
+
+private:
+    bool left_down_ = false;
+    bool right_down_ = false;
 };
 
 // counts = delta_angulo * counts_per_degree. Os sinais sao os medidos na
@@ -52,6 +65,10 @@ struct MouseAccumulator {
     }
     void to_counts(float dyaw, float dpitch, const MouseSensitivity& s, int& dx, int& dy) noexcept;
 };
+
+// Escala counts/grau (ex.: fator de zoom medido sob luneta). Fator invalido ou
+// <= 0 mantem a sensibilidade original.
+MouseSensitivity scale_sensitivity(const MouseSensitivity& s, float factor);
 
 // True se a janela em primeiro plano pertence ao PID (so envia input com o jogo
 // focado).

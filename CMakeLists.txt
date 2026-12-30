@@ -27,6 +27,7 @@ add_executable(onz-core
   src/core/entities/entities.cpp
   src/core/target/target.cpp
   src/core/aim/aim.cpp
+  src/core/assist/assist.cpp
   src/core/human/human.cpp
   src/core/config/config.cpp
   src/core/stats/stats.cpp
