@@ -21,6 +21,13 @@ constexpr const char* kFieldSpotted = "EntitySpottedState_t.m_bSpotted";
 constexpr const char* kFieldSpottedMask = "EntitySpottedState_t.m_bSpottedByMask";
 constexpr const char* kFieldControllerPawn = "CCSPlayerController.m_hPlayerPawn";
 constexpr const char* kFieldPlayerName = "CBasePlayerController.m_iszPlayerName";
+constexpr const char* kFieldBoneArray = "CSkeletonInstance.m_boneArray";
+constexpr const char* kFieldViewOffset = "C_BaseModelEntity.m_vecViewOffset";
+constexpr const char* kFieldWeaponServices = "C_BasePlayerPawn.m_pWeaponServices";
+constexpr const char* kFieldActiveWeapon = "CPlayer_WeaponServices.m_hActiveWeapon";
+constexpr const char* kFieldAttrManager = "C_EconEntity.m_AttributeManager";
+constexpr const char* kFieldAttrItem = "C_AttributeContainer.m_Item";
+constexpr const char* kFieldItemDefIndex = "C_EconItemView.m_iItemDefinitionIndex";
 
 bool is_player_team(uint8_t team) noexcept { return team == 2 || team == 3; }
 
@@ -54,7 +61,7 @@ bool EntityReader::offsets_ok(std::string* err) const {
     }
     for (const char* f : {kFieldScene, kFieldHealth, kFieldLifeState, kFieldTeam, kFieldOrigin,
                           kFieldSpottedState, kFieldSpotted, kFieldSpottedMask, kFieldControllerPawn,
-                          kFieldPlayerName}) {
+                          kFieldPlayerName, kFieldBoneArray, kFieldViewOffset}) {
         if (!need_field(f)) return false;
     }
     return true;
@@ -172,6 +179,18 @@ std::optional<PawnEntity> EntityReader::read_pawn(uintptr_t pawn, uintptr_t cont
         }
     }
 
+    const uint32_t view_offset_off = offsets_.field_offset(kFieldViewOffset);
+    if (view_offset_off != kMissing) {
+        if (const auto vo = reader_.read<Vec3>(pawn + view_offset_off); vo && vo->finite() &&
+            vo->z > -16.0f && vo->z < 160.0f) {
+            out.view_offset = *vo;
+        }
+    }
+    if (out.has_origin) {
+        out.eye = out.origin + out.view_offset;
+        out.has_eye = true;
+    }
+
     const uint32_t spotted_state_off = offsets_.field_offset(kFieldSpottedState);
     const uint32_t spotted_off = offsets_.field_offset(kFieldSpotted);
     const uint32_t mask_off = offsets_.field_offset(kFieldSpottedMask);
@@ -245,6 +264,77 @@ bool EntityReader::scan_players(EntitySnapshot& out) const {
         out.players.push_back(std::move(*pe));
     }
     return true;
+}
+
+std::optional<Vec3> EntityReader::read_bone(uintptr_t pawn, uintptr_t scene, int bone_index) const {
+    if (bone_index < 0 || bone_index > kMaxBoneIndex) return std::nullopt;
+    const uint32_t bone_array_off = offsets_.field_offset(kFieldBoneArray);
+    const uint32_t scene_off = offsets_.field_offset(kFieldScene);
+    if (bone_array_off == kMissing || scene_off == kMissing) return std::nullopt;
+
+    uintptr_t scene_ptr = scene;
+    if (!plausible(scene_ptr)) {
+        const auto s = reader_.read_pointer(pawn + scene_off);
+        if (!s || !plausible(*s)) return std::nullopt;
+        scene_ptr = *s;
+    }
+    const auto bones = reader_.read_pointer(scene_ptr + bone_array_off);
+    if (!bones || !plausible(*bones)) return std::nullopt;
+    const auto pos = reader_.read<Vec3>(*bones + static_cast<uintptr_t>(bone_index) * kBoneStride);
+    if (!pos || !pos->finite()) return std::nullopt;
+    if (std::abs(pos->x) > 100000.0f || std::abs(pos->y) > 100000.0f || std::abs(pos->z) > 100000.0f) {
+        return std::nullopt;
+    }
+    return *pos;
+}
+
+std::optional<Vec3> EntityReader::read_bone(uintptr_t pawn, int bone_index) const {
+    return read_bone(pawn, 0, bone_index);
+}
+
+std::optional<Vec3> EntityReader::read_eye(uintptr_t pawn) const {
+    if (!plausible(pawn)) return std::nullopt;
+    const uint32_t scene_off = offsets_.field_offset(kFieldScene);
+    const uint32_t origin_off = offsets_.field_offset(kFieldOrigin);
+    if (scene_off == kMissing || origin_off == kMissing) return std::nullopt;
+    const auto scene = reader_.read_pointer(pawn + scene_off);
+    if (!scene || !plausible(*scene)) return std::nullopt;
+    const auto origin = reader_.read<Vec3>(*scene + origin_off);
+    if (!origin || !origin->finite()) return std::nullopt;
+    Vec3 vo{0.0f, 0.0f, 64.0f};
+    const uint32_t view_offset_off = offsets_.field_offset(kFieldViewOffset);
+    if (view_offset_off != kMissing) {
+        if (const auto v = reader_.read<Vec3>(pawn + view_offset_off); v && v->finite() && v->z > -16.0f &&
+                                                                              v->z < 160.0f) {
+            vo = *v;
+        }
+    }
+    return *origin + vo;
+}
+
+int EntityReader::read_weapon_def_index(uintptr_t pawn) const {
+    if (!plausible(pawn)) return 0;
+    const uint32_t ws_off = offsets_.field_offset(kFieldWeaponServices);
+    const uint32_t active_off = offsets_.field_offset(kFieldActiveWeapon);
+    const uint32_t attr_off = offsets_.field_offset(kFieldAttrManager);
+    const uint32_t item_off = offsets_.field_offset(kFieldAttrItem);
+    const uint32_t def_off = offsets_.field_offset(kFieldItemDefIndex);
+    if (ws_off == kMissing || active_off == kMissing || attr_off == kMissing || item_off == kMissing ||
+        def_off == kMissing) {
+        return 0;
+    }
+    const auto ws = reader_.read_pointer(pawn + ws_off);
+    if (!ws || !plausible(*ws)) return 0;
+    const auto raw_handle = reader_.read<uint32_t>(*ws + active_off);
+    if (!raw_handle) return 0;
+    const EntityHandle handle{*raw_handle};
+    if (!handle.valid()) return 0;
+    const auto weapon = resolve_handle(handle);
+    if (!weapon) return 0;
+    const auto def = reader_.read<uint16_t>(*weapon + attr_off + item_off + def_off);
+    if (!def) return 0;
+    if (*def == 0 || *def > 16384) return 0;
+    return static_cast<int>(*def);
 }
 
 }  // namespace onz

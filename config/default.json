@@ -1,0 +1,119 @@
+{
+  "version": 1,
+  "aim": {
+    "enabled": true,
+    "tick_hz": 125.0,
+    "fov_deg": 8.0,
+    "bone": "head",
+    "target": "crosshair",
+    "hysteresis": 1.35,
+    "hysteresis_margin_deg": 0.75,
+    "distance_switch_ratio": 0.85,
+    "hp_switch_margin": 15,
+    "ignore_teammates": true
+  },
+  "mouse": {
+    "sensitivity": 2.0,
+    "m_yaw": 0.022,
+    "m_pitch": 0.022,
+    "counts_per_degree_x": 0.0,
+    "counts_per_degree_y": 0.0,
+    "calibrated": false,
+    "calibrated_at": "",
+    "calibration_build": 0
+  },
+  "humanizer": {
+    "seed": 0,
+    "lost_grace_ms": 150.0,
+    "correction_gain": 0.5,
+    "base": {
+      "reaction_ms": 180.0,
+      "reaction_min_ms": 150.0,
+      "reaction_max_ms": 300.0,
+      "ease": 4.0,
+      "jitter_deg": 0.5,
+      "overshoot_pct": 2.0,
+      "stop_radius_deg": 0.4,
+      "miss_pct": 3.0,
+      "move_time_base_ms": 60.0,
+      "move_time_per_deg_ms": 14.0,
+      "move_time_min_ms": 70.0,
+      "move_time_max_ms": 220.0
+    },
+    "weapons": {
+      "ak": {
+        "reaction_ms": 180.0,
+        "reaction_min_ms": 150.0,
+        "reaction_max_ms": 300.0,
+        "ease": 4.0,
+        "jitter_deg": 0.5,
+        "overshoot_pct": 2.0,
+        "stop_radius_deg": 0.4,
+        "miss_pct": 3.0,
+        "move_time_base_ms": 60.0,
+        "move_time_per_deg_ms": 14.0,
+        "move_time_min_ms": 70.0,
+        "move_time_max_ms": 220.0
+      },
+      "m4": {
+        "reaction_ms": 175.0,
+        "reaction_min_ms": 150.0,
+        "reaction_max_ms": 300.0,
+        "ease": 4.2,
+        "jitter_deg": 0.45,
+        "overshoot_pct": 2.0,
+        "stop_radius_deg": 0.4,
+        "miss_pct": 3.0,
+        "move_time_base_ms": 60.0,
+        "move_time_per_deg_ms": 14.0,
+        "move_time_min_ms": 70.0,
+        "move_time_max_ms": 220.0
+      },
+      "awp": {
+        "reaction_ms": 230.0,
+        "reaction_min_ms": 150.0,
+        "reaction_max_ms": 300.0,
+        "ease": 5.0,
+        "jitter_deg": 0.25,
+        "overshoot_pct": 1.5,
+        "stop_radius_deg": 0.3,
+        "miss_pct": 2.5,
+        "move_time_base_ms": 65.0,
+        "move_time_per_deg_ms": 16.0,
+        "move_time_min_ms": 70.0,
+        "move_time_max_ms": 220.0
+      },
+      "ssg": {
+        "reaction_ms": 210.0,
+        "reaction_min_ms": 150.0,
+        "reaction_max_ms": 300.0,
+        "ease": 4.5,
+        "jitter_deg": 0.3,
+        "overshoot_pct": 1.5,
+        "stop_radius_deg": 0.32,
+        "miss_pct": 2.5,
+        "move_time_base_ms": 62.0,
+        "move_time_per_deg_ms": 15.0,
+        "move_time_min_ms": 70.0,
+        "move_time_max_ms": 220.0
+      },
+      "pistol": {
+        "reaction_ms": 165.0,
+        "reaction_min_ms": 150.0,
+        "reaction_max_ms": 300.0,
+        "ease": 3.5,
+        "jitter_deg": 0.55,
+        "overshoot_pct": 2.5,
+        "stop_radius_deg": 0.45,
+        "miss_pct": 3.5,
+        "move_time_base_ms": 55.0,
+        "move_time_per_deg_ms": 12.0,
+        "move_time_min_ms": 70.0,
+        "move_time_max_ms": 220.0
+      }
+    }
+  },
+  "stats": {
+    "dir": "stats"
+  }
+}

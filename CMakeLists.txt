@@ -25,6 +25,11 @@ add_executable(onz-core
   src/core/offsets/offsets.cpp
   src/core/gate/gate.cpp
   src/core/entities/entities.cpp
+  src/core/target/target.cpp
+  src/core/aim/aim.cpp
+  src/core/human/human.cpp
+  src/core/config/config.cpp
+  src/core/stats/stats.cpp
 )
 
 target_include_directories(onz-core PRIVATE
@@ -52,6 +57,7 @@ target_link_libraries(onz-core PRIVATE
   psapi
   bcrypt
   user32
+  winmm
 )
 
 set_target_properties(onz-core PROPERTIES

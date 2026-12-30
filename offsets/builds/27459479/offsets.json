@@ -536,6 +536,72 @@
       "schema_build": 27459479,
       "verified": true
     },
+    "C_BaseModelEntity.m_vecViewOffset": {
+      "module": "client.dll",
+      "offset": 3936,
+      "rva": "0xF60",
+      "size": 12,
+      "type": "CNetworkViewOffsetVector",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_BasePlayerPawn.m_pWeaponServices": {
+      "module": "client.dll",
+      "offset": 4848,
+      "rva": "0x12F0",
+      "size": 8,
+      "type": "CPlayer_WeaponServices*",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "CPlayer_WeaponServices.m_hActiveWeapon": {
+      "module": "client.dll",
+      "offset": 96,
+      "rva": "0x60",
+      "size": 4,
+      "type": "uint32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_EconEntity.m_AttributeManager": {
+      "module": "client.dll",
+      "offset": 4752,
+      "rva": "0x1290",
+      "size": 1552,
+      "type": "C_AttributeContainer",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_AttributeContainer.m_Item": {
+      "module": "client.dll",
+      "offset": 80,
+      "rva": "0x50",
+      "size": 1456,
+      "type": "C_EconItemView",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_EconItemView.m_iItemDefinitionIndex": {
+      "module": "client.dll",
+      "offset": 442,
+      "rva": "0x1BA",
+      "size": 2,
+      "type": "uint16",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
     "CSkeletonInstance.m_boneArray": {
       "module": "client.dll",
       "offset": 448,

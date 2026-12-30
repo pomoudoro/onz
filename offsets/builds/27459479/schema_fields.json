@@ -82,6 +82,12 @@
     {"class": "C_PlantedC4", "name": "m_flDefuseLength", "module": "client.dll", "offset": 4820, "size": 4, "type": "float32"},
     {"class": "C_PlantedC4", "name": "m_flDefuseCountDown", "module": "client.dll", "offset": 4824, "size": 4, "type": "float32"},
     {"class": "C_PlantedC4", "name": "m_bBombDefused", "module": "client.dll", "offset": 4828, "size": 1, "type": "bool"},
-    {"class": "C_PlantedC4", "name": "m_hBombDefuser", "module": "client.dll", "offset": 4832, "size": 4, "type": "uint32"}
+    {"class": "C_PlantedC4", "name": "m_hBombDefuser", "module": "client.dll", "offset": 4832, "size": 4, "type": "uint32"},
+    {"class": "C_BaseModelEntity", "name": "m_vecViewOffset", "module": "client.dll", "offset": 3936, "size": 12, "type": "CNetworkViewOffsetVector"},
+    {"class": "C_BasePlayerPawn", "name": "m_pWeaponServices", "module": "client.dll", "offset": 4848, "size": 8, "type": "CPlayer_WeaponServices*"},
+    {"class": "CPlayer_WeaponServices", "name": "m_hActiveWeapon", "module": "client.dll", "offset": 96, "size": 4, "type": "uint32"},
+    {"class": "C_EconEntity", "name": "m_AttributeManager", "module": "client.dll", "offset": 4752, "size": 1552, "type": "C_AttributeContainer"},
+    {"class": "C_AttributeContainer", "name": "m_Item", "module": "client.dll", "offset": 80, "size": 1456, "type": "C_EconItemView"},
+    {"class": "C_EconItemView", "name": "m_iItemDefinitionIndex", "module": "client.dll", "offset": 442, "size": 2, "type": "uint16"}
   ]
 }

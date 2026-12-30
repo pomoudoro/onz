@@ -1,28 +1,57 @@
+#include "core/aim/aim.hpp"
 #include "core/common.hpp"
+#include "core/config/config.hpp"
 #include "core/entities/entities.hpp"
 #include "core/gate/gate.hpp"
+#include "core/human/human.hpp"
 #include "core/mem/mem.hpp"
 #include "core/offsets/offsets.hpp"
 #include "core/proc/proc.hpp"
+#include "core/stats/stats.hpp"
+#include "core/target/target.hpp"
+
+#include <timeapi.h>
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
+#include <filesystem>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
 
 using namespace onz;
 
+std::atomic<bool> g_stop{false};
+
+BOOL WINAPI console_ctrl_handler(DWORD type) {
+    switch (type) {
+        case CTRL_C_EVENT:
+        case CTRL_BREAK_EVENT:
+        case CTRL_CLOSE_EVENT:
+        case CTRL_SHUTDOWN_EVENT:
+            g_stop.store(true);
+            return TRUE;
+        default:
+            return FALSE;
+    }
+}
+
 struct Args {
     std::string command;
     DWORD pid = 0;
     std::string offsets_dir;
+    std::string config_path;
     int soak_seconds = 0;
+    int duration_seconds = 0;
+    uint64_t seed = 0;
     bool json = false;
 };
 
@@ -38,16 +67,32 @@ void print_usage() {
     log_line("");
     log_line("Comandos:");
     log_line("  --version           versao e build alvo");
-    log_line("  --attach            anexa read-only; processa, modulos, gate de disco e runtime");
+    log_line("  --attach            anexa read-only; processo, modulos, gate de disco e runtime (nao move mouse)");
     log_line("  --verify            smoke S1.4 (gate 2 pontas + passos do games/cs2.md §8)");
+    log_line("  --dry-run           le, escolhe alvo, calcula FOV/angulos e loga; NAO chama SendInput");
+    log_line("  --run               loop de mira ao vivo (SendInput relativo + humanizer)");
+    log_line("  --calibrate         mede counts/grau da sensibilidade no jogo em foco e grava no config");
+    log_line("  --stats             mostra o resumo da ultima sessao (stats/last-session.json)");
     log_line("");
     log_line("Opcoes:");
     log_line("  --pid <pid>         alvo especifico (default: primeiro cs2.exe)");
     log_line("  --offsets-dir <d>   raiz offsets/ (default: sobe a partir do exe / ONZ_OFFSETS_DIR)");
+    log_line("  --config <arquivo>  config alternativo (default: config/default.json)");
+    log_line("  --duration <seg>    (--dry-run/--run) duracao da sessao; default: ate Ctrl+C");
+    log_line("  --seed <n>          seed da sessao (default: aleatoria por sessao)");
     log_line("  --soak <segundos>   no --verify, mantem leitura estavel por N segundos (passo 7)");
-    log_line("  --json              (--verify) imprime o resultado tambem em JSON");
+    log_line("  --json              (--verify/--stats) imprime o resultado tambem em JSON");
     log_line("");
     log_line("Contrato: PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION + ReadProcessMemory. Sem escrita.");
+}
+
+bool parse_u64(const char* s, uint64_t& out) {
+    if (!s || !*s) return false;
+    char* end = nullptr;
+    const unsigned long long v = std::strtoull(s, &end, 0);
+    if (end == s) return false;
+    out = static_cast<uint64_t>(v);
+    return true;
 }
 
 bool parse_args(int argc, wchar_t** argv, Args& args, std::string& err) {
@@ -58,17 +103,34 @@ bool parse_args(int argc, wchar_t** argv, Args& args, std::string& err) {
         } else if (arg == "--help" || arg == "-h" || arg == "help") {
             args.command = "help";
         } else if (arg == "--attach") {
-            args.command = "attach";
+            if (args.command.empty()) args.command = "attach";
         } else if (arg == "--verify") {
             args.command = "verify";
-        } else if (arg == "--dry-run" || arg == "--calibrate" || arg == "--stats") {
-            args.command = arg.substr(2);
+        } else if (arg == "--dry-run") {
+            args.command = "dry-run";
+        } else if (arg == "--run" || arg == "--live") {
+            args.command = "run";
+        } else if (arg == "--calibrate") {
+            args.command = "calibrate";
+        } else if (arg == "--stats") {
+            args.command = "stats";
         } else if (arg == "--pid" && i + 1 < argc) {
             args.pid = static_cast<DWORD>(std::wcstoul(argv[++i], nullptr, 10));
         } else if (arg == "--offsets-dir" && i + 1 < argc) {
             args.offsets_dir = narrow(argv[++i]);
+        } else if (arg == "--config" && i + 1 < argc) {
+            args.config_path = narrow(argv[++i]);
         } else if (arg == "--soak" && i + 1 < argc) {
             args.soak_seconds = std::atoi(narrow(argv[++i]).c_str());
+        } else if (arg == "--duration" && i + 1 < argc) {
+            args.duration_seconds = std::atoi(narrow(argv[++i]).c_str());
+        } else if (arg == "--seed" && i + 1 < argc) {
+            uint64_t v = 0;
+            if (!parse_u64(narrow(argv[++i]).c_str(), v)) {
+                err = "valor invalido para --seed";
+                return false;
+            }
+            args.seed = v;
         } else if (arg == "--json") {
             args.json = true;
         } else {
@@ -105,7 +167,7 @@ void print_runtime_gate(const RuntimeGateResult& rt) {
     }
 }
 
-bool attach(const Args& args, Attachment& a, std::string& err) {
+bool attach(const Args& args, Attachment& a, std::string& err, bool verbose) {
     // 1) offsets/build do disco
     a.offsets_root = resolve_offsets_root(exe_dir(), args.offsets_dir, err);
     if (a.offsets_root.empty()) return false;
@@ -159,7 +221,7 @@ bool attach(const Args& args, Attachment& a, std::string& err) {
     a.disk = run_disk_gate(a.meta, a.game_dir);
     log_info(fmt("disk gate .... %s   game_dir %s", a.disk.ok ? "ok" : "FALHOU",
                  narrow(a.game_dir.wstring()).c_str()));
-    print_disk_gate(a.disk);
+    if (verbose) print_disk_gate(a.disk);
     if (!a.disk.ok) {
         err = "gate de disco falhou: binarios/steam.inf nao batem com build.json — recusando ler memoria";
         return false;
@@ -170,7 +232,7 @@ bool attach(const Args& args, Attachment& a, std::string& err) {
     a.runtime = run_runtime_gate(reader, a.engine2.base, a.meta.build, a.meta.dw_build_number, a.offsets);
     log_info(fmt("runtime gate . build %s   signOnState=%d%s", a.runtime.build_ok ? "ok" : "FALHOU",
                  a.runtime.sign_on_state, a.runtime.in_match ? " (em partida)" : " (fora de partida)"));
-    print_runtime_gate(a.runtime);
+    if (verbose) print_runtime_gate(a.runtime);
     a.reads_before = reader.bytes_read();
     if (!a.runtime.build_ok) {
         err = fmt("gate de runtime falhou: dwBuildNumber em memoria (%u) != build.json dw_build_number (%d) — "
@@ -188,8 +250,20 @@ bool check_process_alive(const ProcessHandle& p) {
     return code == STILL_ACTIVE;
 }
 
+int read_sign_on_state(const IMemoryReader& reader, const Offsets& offsets, uintptr_t engine2_base) {
+    const uint32_t client_off = offsets.global_offset("dwNetworkGameClient");
+    const uint32_t state_off = offsets.field_offset("dwNetworkGameClient_signOnState");
+    if (client_off == Offsets::kMissing || state_off == Offsets::kMissing) return -1;
+    const auto ptr = reader.read_pointer(engine2_base + client_off);
+    if (!ptr) return -1;
+    const auto st = reader.read<int32_t>(*ptr + state_off);
+    return st ? *st : -1;
+}
+
+// ---------------------------------------------------------------- smoke ----
+
 struct SmokeResult {
-    bool pass[8]{};  // 1..7
+    bool pass[8]{};
     std::string detail[8];
     bool failed = false;
 };
@@ -267,7 +341,6 @@ SmokeResult run_smoke(const Attachment& a, const Args& args) {
     }
 
     // [5] dwViewMatrix projeta centro (origem + 64 em z) de algum pawn dentro da tela.
-    // Layout confirmado em runtime: linhas 0,4,12 da matriz 4x4 row-major.
     {
         bool ok = false;
         std::string detail = "view matrix ilegivel";
@@ -289,19 +362,18 @@ SmokeResult run_smoke(const Attachment& a, const Args& args) {
                 std::string sample;
                 for (const auto& p : pawns) {
                     if (!p.has_origin) continue;
-                    const float x = p.origin.x, y = p.origin.y, z = p.origin.z + 64.0f;
-                    const float cx = (*m)[0] * x + (*m)[1] * y + (*m)[2] * z + (*m)[3];
-                    const float cy = (*m)[4] * x + (*m)[5] * y + (*m)[6] * z + (*m)[7];
-                    const float cw = (*m)[12] * x + (*m)[13] * y + (*m)[14] * z + (*m)[15];
-                    if (!(cw > 0.1f) || !std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(cw)) continue;
+                    const Vec3 center{p.origin.x, p.origin.y, p.origin.z + 64.0f};
+                    Vec2 screen{};
+                    const bool front = static_cast<bool>(world_to_screen(*m, *w, *h, center, screen));
+                    const float cw = (*m)[12] * center.x + (*m)[13] * center.y + (*m)[14] * center.z + (*m)[15];
+                    if (!front) continue;
                     ++in_front;
-                    const float sx = static_cast<float>(*w) * 0.5f + (cx / cw) * static_cast<float>(*w) * 0.5f;
-                    const float sy = static_cast<float>(*h) * 0.5f - (cy / cw) * static_cast<float>(*h) * 0.5f;
-                    if (sx >= 0.0f && sx <= static_cast<float>(*w) && sy >= 0.0f && sy <= static_cast<float>(*h)) {
+                    if (screen.x >= 0.0f && screen.x <= static_cast<float>(*w) && screen.y >= 0.0f &&
+                        screen.y <= static_cast<float>(*h)) {
                         ++on_screen;
                         if (sample.empty()) {
-                            sample = fmt("ex: pawn=(%.1f, %.1f, %.1f) tela=(%.1f, %.1f) cw=%.1f", p.origin.x,
-                                         p.origin.y, p.origin.z + 64.0f, sx, sy, cw);
+                            sample = fmt("ex: pawn=(%.1f, %.1f, %.1f) tela=(%.1f, %.1f) cw=%.1f", center.x,
+                                         center.y, center.z, screen.x, screen.y, cw);
                         }
                     }
                 }
@@ -347,10 +419,11 @@ SmokeResult run_smoke(const Attachment& a, const Args& args) {
                 }
             }
             ok = (local->team == 2 || local->team == 3) && snap.players.size() >= 2;
-            detail = fmt("team=%u local_hp=%d local_vivo=%s players=%zu vivos=%d aliados=%d inimigos=%d "
+            detail = fmt("team=%u lado=%s local_hp=%d local_vivo=%s players=%zu vivos=%d aliados=%d inimigos=%d "
                          "spotted_inimigos=%d (controllers 1..64 -> m_hPlayerPawn)",
-                         static_cast<unsigned>(local->team), local->health, local->alive ? "sim" : "nao",
-                         snap.players.size(), alive, allies, enemies, spotted_enemies);
+                         static_cast<unsigned>(local->team), team_side_name(local->team), local->health,
+                         local->alive ? "sim" : "nao", snap.players.size(), alive, allies, enemies,
+                         spotted_enemies);
         } else {
             detail = fmt("pawn local nao resolvido no scan de controllers (players=%zu, controller=0x%llX, pawn=0x%llX)",
                          snap.players.size(), static_cast<unsigned long long>(snap.local_controller),
@@ -374,7 +447,7 @@ SmokeResult run_smoke(const Attachment& a, const Args& args) {
         const ULONGLONG start = GetTickCount64();
         const ULONGLONG end = start + static_cast<ULONGLONG>(args.soak_seconds) * 1000ULL;
         while (GetTickCount64() < end) {
-            if (!check_process_alive(a.process)) {
+            if (g_stop.load() || !check_process_alive(a.process)) {
                 ok = false;
                 break;
             }
@@ -399,7 +472,7 @@ SmokeResult run_smoke(const Attachment& a, const Args& args) {
 int cmd_verify(const Args& args) {
     Attachment a;
     std::string err;
-    if (!attach(args, a, err)) {
+    if (!attach(args, a, err, true)) {
         log_error("ERRO: " + err);
         return 1;
     }
@@ -443,7 +516,7 @@ int cmd_verify(const Args& args) {
 int cmd_attach(const Args& args) {
     Attachment a;
     std::string err;
-    if (!attach(args, a, err)) {
+    if (!attach(args, a, err, true)) {
         log_error("ERRO: " + err);
         return 1;
     }
@@ -473,6 +546,418 @@ int cmd_version(const Args& args) {
     return 0;
 }
 
+// ---------------------------------------------------------- config helper --
+
+bool load_config_for_run(const Args& args, Config& cfg, std::filesystem::path& cfg_path) {
+    cfg = make_default_config();
+    cfg_path = resolve_config_path(exe_dir(), std::filesystem::current_path(), args.config_path);
+    std::string err;
+    if (load_config(cfg_path, cfg, err)) {
+        log_info(fmt("config ....... %s (fov=%.1fdeg osso=%s alvo=%s aliados=%s tick=%.0fHz)",
+                     narrow(cfg_path.wstring()).c_str(), cfg.aim.target.fov_deg, bone_name(cfg.aim.target.bone),
+                     target_mode_name(cfg.aim.target.mode),
+                     cfg.aim.target.ignore_teammates ? "ignorados" : "incluidos", cfg.aim.tick_hz));
+        return true;
+    }
+    log_warn(fmt("config ....... usando defaults (%s)", err.c_str()));
+    return false;
+}
+
+int cmd_stats(const Args& args) {
+    Config cfg = make_default_config();
+    const auto cfg_path = resolve_config_path(exe_dir(), std::filesystem::current_path(), args.config_path);
+    std::string err;
+    load_config(cfg_path, cfg, err);
+    const auto stats_dir = resolve_stats_dir(cfg_path, std::filesystem::current_path(), cfg);
+    const auto last = stats_dir / "last-session.json";
+    nlohmann::json j;
+    if (!load_json_file(last, j, err)) {
+        log_error("ERRO: sem estatisticas de sessao (" + err + ")");
+        return 1;
+    }
+    log_info("ONZ / CS2 — stats da ultima sessao");
+    print_stats_json(j);
+    if (args.json) log_info(j.dump());
+    return 0;
+}
+
+// -------------------------------------------------------------- aim loop ---
+
+int cmd_run(const Args& args, bool live) {
+    Attachment a;
+    std::string err;
+    if (!attach(args, a, err, false)) {
+        log_error("ERRO: " + err);
+        return 1;
+    }
+    Config cfg;
+    std::filesystem::path cfg_path;
+    load_config_for_run(args, cfg, cfg_path);
+    if (live && !cfg.aim.enabled) {
+        log_error("ERRO: aim.enabled=false no config; nada a executar no modo live");
+        return 1;
+    }
+
+    UsermodeReader reader(a.process.handle());
+    const uintptr_t client = a.client.base;
+    const uintptr_t engine2 = a.engine2.base;
+    const auto& off = a.offsets;
+    EntityReader entities(reader, off, client);
+    std::string eerr;
+    if (!entities.offsets_ok(&eerr)) {
+        log_error("ERRO: offsets de entidade incompletos: " + eerr);
+        return 1;
+    }
+    if (off.global_offset("dwViewAngles") == Offsets::kMissing ||
+        off.global_offset("dwViewMatrix") == Offsets::kMissing ||
+        off.global_offset("dwWindowWidth") == Offsets::kMissing ||
+        off.global_offset("dwWindowHeight") == Offsets::kMissing) {
+        log_error("ERRO: globais de view/angulos ausentes no offsets.json");
+        return 1;
+    }
+
+    const TargetConfig tcfg = cfg.aim.target;
+    const MouseSensitivity sens = effective_sensitivity(cfg.mouse);
+    if (!sens.valid()) {
+        log_error("ERRO: sensibilidade invalida no config");
+        return 1;
+    }
+
+    uint64_t seed = args.seed != 0 ? args.seed : cfg.humanizer.seed;
+    Humanizer human(cfg.humanizer, seed);
+    TargetSelector selector;
+    MouseAccumulator acc;
+    SendInputMouse mouse;
+
+    const std::string mode = live ? "live" : "dry-run";
+    SessionReport report;
+    report.mode = mode;
+    report.build = a.meta.build;
+    report.pid = a.process.pid();
+    report.started_at = now_iso8601();
+    report.seed = human.seed();
+    report.bone = tcfg.bone;
+    report.target_mode = target_mode_name(tcfg.mode);
+    report.fov_limit_deg = tcfg.fov_deg;
+    report.calibrated = cfg.mouse.calibrated;
+    report.counts_per_degree_x = sens.counts_per_degree_x;
+    report.counts_per_degree_y = sens.counts_per_degree_y;
+
+    log_info(fmt("sessao ....... modo=%s seed=%llu fov=%.1fdeg osso=%s selecao=%s tick=%.0fHz cpd=(%.3f,%.3f) %s",
+                 mode.c_str(), static_cast<unsigned long long>(report.seed), tcfg.fov_deg, bone_name(tcfg.bone),
+                 target_mode_name(tcfg.mode), cfg.aim.tick_hz, sens.counts_per_degree_x, sens.counts_per_degree_y,
+                 cfg.mouse.calibrated ? "[calibrado]" : "[teorico: sens *.022]"));
+    if (live) {
+        log_info("aviso ........ loop ao vivo: SendInput relativo so com a janela do CS2 em foco; Ctrl+C encerra.");
+    }
+
+    SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
+    timeBeginPeriod(1);
+    const ULONGLONG wall_start = GetTickCount64();
+    const ULONGLONG deadline = args.duration_seconds > 0
+                                   ? wall_start + static_cast<ULONGLONG>(args.duration_seconds) * 1000ULL
+                                   : 0;
+
+    // Espera a partida (signOnState FULL) se necessario, respeitando o deadline.
+    int state = read_sign_on_state(reader, off, engine2);
+    if (state < kSignOnStateFull) {
+        log_info(fmt("aguardando ... signOnState=%d (precisa >= %d/em partida)", state, kSignOnStateFull));
+        const ULONGLONG wait_start = GetTickCount64();
+        const ULONGLONG wait_limit = deadline != 0 ? deadline : wait_start + 10000ULL;
+        while (!g_stop.load() && (deadline == 0 || GetTickCount64() < deadline) && check_process_alive(a.process)) {
+            state = read_sign_on_state(reader, off, engine2);
+            if (state >= kSignOnStateFull) break;
+            if (GetTickCount64() >= wait_limit) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
+    }
+    if (state < kSignOnStateFull) {
+        timeEndPeriod(1);
+        log_error(fmt("ERRO: fora de partida (signOnState=%d); entre em partida para %s", state, mode.c_str()));
+        return 1;
+    }
+
+    int width = 0, height = 0;
+    const auto refresh_dims = [&]() {
+        if (const auto w = reader.read<int32_t>(engine2 + off.global_offset("dwWindowWidth")); w && *w > 0) width = *w;
+        if (const auto h = reader.read<int32_t>(engine2 + off.global_offset("dwWindowHeight")); h && *h > 0) height = *h;
+    };
+    refresh_dims();
+    if (width <= 0 || height <= 0) {
+        width = 1920;
+        height = 1080;
+    }
+
+    const double period_ms = 1000.0 / cfg.aim.tick_hz;
+    double next_tick = static_cast<double>(GetTickCount64());
+    std::array<float, 16> matrix{};
+    bool have_matrix = false;
+    int last_target = -1;
+    int dry_last_target = -1;
+    ULONGLONG last_dims = GetTickCount64();
+    ULONGLONG last_state = GetTickCount64();
+    ULONGLONG last_log = 0;
+    bool warned_focus = false;
+    bool warned_disabled = false;
+    int read_failures = 0;
+    int tick_failures = 0;
+    std::string weapon_final = "other";
+
+    while (!g_stop.load()) {
+        const ULONGLONG now = GetTickCount64();
+        if (deadline != 0 && now >= deadline) break;
+        if (!check_process_alive(a.process)) {
+            log_error("ERRO: cs2.exe encerrou durante a sessao");
+            break;
+        }
+        if (now - last_state >= 500) {
+            last_state = now;
+            const int s = read_sign_on_state(reader, off, engine2);
+            if (s >= 0 && s < kSignOnStateFull) {
+                log_info(fmt("fim de partida (signOnState=%d)", s));
+                break;
+            }
+        }
+        if (now - last_dims >= 1000) {
+            last_dims = now;
+            refresh_dims();
+        }
+
+        const auto m = reader.read<std::array<float, 16>>(client + off.global_offset("dwViewMatrix"));
+        if (m) {
+            bool finite = true;
+            for (float v : *m) {
+                if (!std::isfinite(v)) {
+                    finite = false;
+                    break;
+                }
+            }
+            if (finite) {
+                matrix = *m;
+                have_matrix = true;
+            }
+        }
+
+        QAngle view_angles{};
+        const bool have_angles = read_view_angles(reader, off, client, view_angles);
+        EntitySnapshot snap;
+        const bool have_players = entities.scan_players(snap);
+        if (!have_matrix || !have_angles || !have_players) {
+            ++read_failures;
+            goto sleep_tick;
+        }
+
+        {
+            ++report.counters.ticks;
+            const PawnEntity* local = snap.local();
+            WeaponClass wc = WeaponClass::Other;
+            if (local && local->alive) {
+                const int def_index = entities.read_weapon_def_index(local->pawn);
+                wc = weapon_class_from_def_index(def_index);
+            }
+            human.set_weapon(wc);
+            report.counters.weapon_ticks[static_cast<int>(wc)]++;
+            weapon_final = weapon_class_name(wc);
+            report.weapon_final = weapon_final;
+
+            const TargetView view = selector.select(snap, entities, view_angles, matrix, width, height, tcfg);
+            if (view.valid) {
+                ++report.counters.target_ticks;
+                if (view.target.entity_index != last_target) {
+                    if (last_target != -1) ++report.counters.target_switches;
+                    last_target = view.target.entity_index;
+                }
+                auto& c = report.counters;
+                c.fov_sum += view.target.fov_deg;
+                if (!c.have_fov) {
+                    c.fov_min = c.fov_max = view.target.fov_deg;
+                    c.have_fov = true;
+                } else {
+                    if (view.target.fov_deg < c.fov_min) c.fov_min = view.target.fov_deg;
+                    if (view.target.fov_deg > c.fov_max) c.fov_max = view.target.fov_deg;
+                }
+
+                const float dist_m = view.target.distance * 0.0254f;  // Hammer units -> metros
+                if (!live) {
+                    if (view.target.entity_index != dry_last_target || now - last_log >= 250) {
+                        dry_last_target = view.target.entity_index;
+                        last_log = now;
+                        log_info(fmt("[dry-run] alvo idx=%d %s[%s] hp=%d fov=%.2fdeg delta=(yaw %+.2f, pitch %+.2f) tela=(%.0f,%.0f) dist=%.1fm osso=%s%s %s",
+                                     view.target.entity_index, view.target.name.c_str(),
+                                     team_side_name(view.target.team), view.target.health,
+                                     view.target.fov_deg, view.target.delta_yaw, view.target.delta_pitch,
+                                     view.target.screen.x, view.target.screen.y, dist_m,
+                                     bone_name(tcfg.bone), view.target.used_bone ? "" : "(fallback)",
+                                     view.stuck ? "[histerese]" : ""));
+                    }
+                } else {
+                    const HumanStep step = human.tick(now, view.target.entity_index, view_angles,
+                                                      view.target.desired, true, view.target.fov_deg);
+                    if (step.just_acquired) {
+                        const auto& cur = human.current();
+                        if (now - last_log >= 100 || step.just_acquired) {
+                            last_log = now;
+                            log_info(fmt("engaja ....... alvo idx=%d %s[%s] hp=%d fov=%.2fdeg dist=%.1fm arma=%s reacao=%.0fms miss=%s",
+                                         view.target.entity_index, view.target.name.c_str(),
+                                         team_side_name(view.target.team), view.target.health,
+                                         view.target.fov_deg, dist_m, weapon_final.c_str(),
+                                         cur.reaction_sampled_ms, cur.miss ? "sim(previsto)" : "nao"));
+                        }
+                    }
+                    if (step.just_started_move) {
+                        const auto& cur = human.current();
+                        log_info(fmt("move ......... alvo idx=%d erro_inicial=%.2fdeg overshoot_prev=%.3fdeg tempo_prev=%.0fms",
+                                     view.target.entity_index, cur.initial_error_deg, cur.overshoot_deg,
+                                     cur.move_time_planned_ms));
+                    }
+                    if (step.just_settled) {
+                        const auto& cur = human.current();
+                        log_info(fmt("travado ...... alvo idx=%d reacao=%.0fms aquisicao=%.0fms erro_final=%.3fdeg passos=%.2fdeg miss=%s",
+                                     view.target.entity_index, cur.reaction_ms, cur.acquire_ms, cur.final_error_deg,
+                                     cur.path_deg, cur.miss ? "sim" : "nao"));
+                    }
+                    if (step.move && (step.dyaw != 0.0f || step.dpitch != 0.0f)) {
+                        int dx = 0, dy = 0;
+                        acc.to_counts(step.dyaw, step.dpitch, sens, dx, dy);
+                        if (dx != 0 || dy != 0) {
+                            if (!is_pid_foreground(a.process.pid())) {
+                                ++report.counters.inputs_suppressed;
+                                if (!warned_focus) {
+                                    warned_focus = true;
+                                    log_warn("aviso ........ CS2 fora de foco: SendInput suprimido (foque a janela do jogo)");
+                                }
+                            } else if (mouse.move_relative(dx, dy)) {
+                                ++report.counters.sends;
+                            } else {
+                                ++report.counters.send_failures;
+                            }
+                        }
+                    }
+                }
+            } else {
+                last_target = -1;
+                if (!live) {
+                    if (dry_last_target != -1) {
+                        dry_last_target = -1;
+                        log_info("[dry-run] sem alvo no FOV");
+                    }
+                } else {
+                    const HumanStep step = human.tick(now, -1, view_angles, view_angles, false, 0.0f);
+                    if (step.just_ended) {
+                        log_info("fim .......... engajamento encerrado (alvo saiu do FOV/morreu)");
+                    }
+                }
+            }
+            if (live && !cfg.aim.enabled && !warned_disabled) {
+                warned_disabled = true;
+                log_warn("aviso ........ aim.enabled=false: sem movimento");
+            }
+        }
+
+    sleep_tick:
+        next_tick += period_ms;
+        const double time_now = static_cast<double>(GetTickCount64());
+        if (next_tick > time_now) {
+            const double remain = next_tick - time_now;
+            if (remain > 0.5) {
+                std::this_thread::sleep_for(std::chrono::microseconds(static_cast<long long>(remain * 1000.0)));
+            }
+        } else if (time_now - next_tick > period_ms * 4.0) {
+            next_tick = time_now;
+        } else {
+            std::this_thread::yield();
+        }
+    }
+
+    timeEndPeriod(1);
+    SetConsoleCtrlHandler(console_ctrl_handler, FALSE);
+
+    const ULONGLONG wall_end = GetTickCount64();
+    human.finish(wall_end);
+    report.engagements = human.take_finished();
+    report.ended_at = now_iso8601();
+    report.duration_s = static_cast<double>(wall_end - wall_start) / 1000.0;
+    report.weapon_final = weapon_final;
+
+    const auto stats_dir = resolve_stats_dir(cfg_path, std::filesystem::current_path(), cfg);
+    std::string stats_err;
+    const auto last_path = write_session_stats(stats_dir, report, stats_err);
+    log_info("");
+    log_info(format_stats_line(report));
+    log_info(fmt("sessao fim ... %.1fs ticks=%llu falhas_leitura=%d alvos=%llu sends=%llu send_fail=%llu suprimidos=%llu",
+                 report.duration_s, static_cast<unsigned long long>(report.counters.ticks), read_failures + tick_failures,
+                 static_cast<unsigned long long>(report.counters.target_ticks),
+                 static_cast<unsigned long long>(report.counters.sends),
+                 static_cast<unsigned long long>(report.counters.send_failures),
+                 static_cast<unsigned long long>(report.counters.inputs_suppressed)));
+    if (!stats_err.empty()) {
+        log_warn("stats ........ falha ao gravar: " + stats_err);
+    } else {
+        log_info(fmt("stats ........ %s", narrow(last_path.wstring()).c_str()));
+    }
+    return 0;
+}
+
+int cmd_calibrate(const Args& args) {
+    Attachment a;
+    std::string err;
+    if (!attach(args, a, err, false)) {
+        log_error("ERRO: " + err);
+        return 1;
+    }
+    Config cfg;
+    std::filesystem::path cfg_path;
+    load_config_for_run(args, cfg, cfg_path);
+    const std::filesystem::path write_path =
+        resolve_write_config_path(exe_dir(), std::filesystem::current_path(), args.config_path);
+
+    UsermodeReader reader(a.process.handle());
+    const int state = read_sign_on_state(reader, a.offsets, a.engine2.base);
+    if (state < kSignOnStateFull) {
+        log_error(fmt("ERRO: calibracao exige partida em andamento (signOnState=%d)", state));
+        return 1;
+    }
+    log_info(fmt("calibra ...... alvo pid=%lu; enviando pulsos relativos com o CS2 em foco", a.process.pid()));
+    SendInputMouse mouse;
+    CalibrationResult res;
+    {
+        SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
+        res = calibrate_mouse(reader, a.offsets, a.client.base, a.process.pid(), mouse);
+        SetConsoleCtrlHandler(console_ctrl_handler, FALSE);
+    }
+    for (size_t i = 0; i < res.yaw_samples.size(); ++i) {
+        const auto& s = res.yaw_samples[i];
+        log_info(fmt("  yaw   #%zu: %+.0f counts -> %+.2fdeg = %+.3f counts/deg", i + 1, s.counts, s.delta_deg,
+                     s.counts_per_degree));
+    }
+    for (size_t i = 0; i < res.pitch_samples.size(); ++i) {
+        const auto& s = res.pitch_samples[i];
+        log_info(fmt("  pitch #%zu: %+.0f counts -> %+.2fdeg = %+.3f counts/deg", i + 1, s.counts, s.delta_deg,
+                     s.counts_per_degree));
+    }
+    if (!res.ok) {
+        log_error("CALIBRACAO FALHOU: " + res.detail);
+        return 1;
+    }
+    log_info("resultado .... " + res.detail);
+    log_info(fmt("aceite ....... giro previsto=%.1fdeg medido=%.2fdeg erro=%.2fdeg (tolerancia 0.75deg)", res.test_expected_deg,
+                 res.test_actual_deg, res.test_error_deg));
+
+    cfg.mouse.counts_per_degree_x = res.cpd_x;
+    cfg.mouse.counts_per_degree_y = res.cpd_y;
+    cfg.mouse.calibrated = true;
+    cfg.mouse.calibrated_at = now_iso8601();
+    cfg.mouse.calibration_build = a.meta.build;
+    std::string save_err;
+    if (!save_config(write_path, cfg, save_err)) {
+        log_error("ERRO: calibracao medida mas config nao foi gravado: " + save_err);
+        return 1;
+    }
+    log_info(fmt("config ....... gravado %s (cpd_x=%.3f cpd_y=%.3f calibrado=%s)", narrow(write_path.wstring()).c_str(),
+                 res.cpd_x, res.cpd_y, cfg.mouse.calibrated_at.c_str()));
+    return 0;
+}
+
 }  // namespace
 
 int wmain(int argc, wchar_t** argv) {
@@ -490,10 +975,10 @@ int wmain(int argc, wchar_t** argv) {
     if (args.command == "version") return cmd_version(args);
     if (args.command == "attach") return cmd_attach(args);
     if (args.command == "verify") return cmd_verify(args);
-    if (args.command == "dry-run" || args.command == "calibrate" || args.command == "stats") {
-        log_error(fmt("--%s ainda nao implementado nesta etapa (chega em S1.5+).", args.command.c_str()));
-        return 2;
-    }
+    if (args.command == "dry-run") return cmd_run(args, false);
+    if (args.command == "run") return cmd_run(args, true);
+    if (args.command == "calibrate") return cmd_calibrate(args);
+    if (args.command == "stats") return cmd_stats(args);
     print_usage();
     return 2;
 }

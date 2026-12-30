@@ -127,6 +127,33 @@ Notas:
 - Os patterns vivem em `PATTERN_GLOBALS` / `PATTERN_FIELDS` dentro de
   `tools/build_offsets.py`.
 
+### Mira, arma e times (S1.6–S1.9, runtime-verified)
+
+- **Olho/ângulos:** `C_BaseModelEntity.m_vecViewOffset` = `0xF60` (schema);
+  `eye = m_vecAbsOrigin + m_vecViewOffset` (fallback `z+64`).
+  `dwViewAngles` = `client + 0x2574BE8` (`dwCSGOInput + 0x688`), lido como
+  `QAngle {pitch, yaw, roll}` **apenas para leitura** (nenhuma escrita).
+  O sistema operacional recebe só `SendInput` relativo de mouse; a conversão
+  usa `counts_per_degree` calibrado (`mouse.counts_per_degree_x/y`).
+- **Cadeia da arma ativa:** `C_BasePlayerPawn.m_pWeaponServices` `0x12F0` →
+  `CPlayer_WeaponServices.m_hActiveWeapon` `0x60` (CHandle) →
+  `C_EconEntity.m_AttributeManager` `0x1290` → `C_AttributeContainer.m_Item`
+  `0x50` → `C_EconItemView.m_iItemDefinitionIndex` `0x1BA` (`uint16`).
+  Classes usadas pelo humanizer: `7` AK-47, `16`/`60` M4A4/M4A1-S, `9` AWP,
+  `40` SSG 08 e o grupo de pistolas (1–4, 30, 32, 36, 61, 63).
+- **Ossos:** `scene_node + 0x1C0` aponta para `CTransform[256]` (stride 32 B:
+  posição `Vec3` +0, escala +12, quaternion +16). Índices confirmados em
+  runtime na 27459479: `4` chest, `6` neck, `7` head; fallback pela origem
+  (`+46/+58/+64`) se o osso vier implausível.
+- **Times:** `C_BaseEntity.m_iTeamNum` (`0x3E7`, lido como byte): `2` = T,
+  `3` = CT; `1` = espectador e `0` = sem time não são alvo. A seleção compara
+  o time do alvo com o do pawn local e, com `aim.ignore_teammates=true`
+  (default), ignora aliados — o smoke `--verify` passo 6 reporta `lado`,
+  `aliados` e `inimigos`.
+- **Totais desta build:** 19 globais + 39 campos no `offsets.json`, todos
+  `verified: true`; `tools/build_offsets.py --verify` re-deriva os 19 globais e
+  confere os 39 campos.
+
 ## Cross-check nominal vs catálogo (build 26879581)
 
 `offsets/catalog_reference_26879581.json` guarda só valores nominais do

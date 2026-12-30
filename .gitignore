@@ -16,6 +16,7 @@ __pycache__/
 # local/runtime
 /config/local.json
 /logs/
+/stats/
 *.log
 
 # editors

@@ -11,6 +11,26 @@
 
 namespace onz {
 
+// Time ids do CS2 em m_iTeamNum: 0 = sem time, 1 = espectador, 2 = T, 3 = CT.
+enum TeamId : uint8_t {
+    kTeamNone = 0,
+    kTeamSpectator = 1,
+    kTeamT = 2,
+    kTeamCT = 3,
+};
+
+inline bool is_playing_team(int team) noexcept { return team == kTeamT || team == kTeamCT; }
+
+inline const char* team_side_name(int team) noexcept {
+    switch (team) {
+        case kTeamNone: return "NONE";
+        case kTeamSpectator: return "SPEC";
+        case kTeamT: return "T";
+        case kTeamCT: return "CT";
+        default: return "?";
+    }
+}
+
 // CHandle<T> do Source 2: low 15 bits = entity index, bits acima = serial.
 struct EntityHandle {
     uint32_t raw = kInvalid;
@@ -45,6 +65,10 @@ struct PawnEntity {
     uint64_t spotted_mask = 0;
     Vec3 origin{};
     bool has_origin = false;
+    Vec3 view_offset{0.0f, 0.0f, 64.0f};
+    Vec3 eye{};
+    bool has_eye = false;
+    int weapon_def_index = 0;
     bool is_local = false;
     std::string name;
 };
@@ -120,6 +144,20 @@ public:
 
     // Snapshot dos jogadores: controllers 1..64 -> m_hPlayerPawn (handle) -> pawn.
     bool scan_players(EntitySnapshot& out) const;
+
+    // Osso do pawn (array em scene + 0x1C0, CTransform de 32 bytes, posicao no
+    // inicio). Retorna nullopt se o ponteiro/posicao nao for plausivel.
+    std::optional<Vec3> read_bone(uintptr_t pawn, uintptr_t scene, int bone_index) const;
+    std::optional<Vec3> read_bone(uintptr_t pawn, int bone_index) const;
+
+    // Ponto dos olhos do pawn: origem + m_vecViewOffset (fallback z=64).
+    std::optional<Vec3> read_eye(uintptr_t pawn) const;
+
+    // Item definition index da arma ativa (0 se indisponivel).
+    int read_weapon_def_index(uintptr_t pawn) const;
+
+    static constexpr uint32_t kBoneStride = 32;
+    static constexpr int kMaxBoneIndex = 255;
 
     static constexpr uint32_t kChunkCount = 64;
     static constexpr uint32_t kSlotsPerChunk = 512;
