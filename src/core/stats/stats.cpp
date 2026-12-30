@@ -61,10 +61,15 @@ json engagement_to_json(const EngagementRecord& r) {
     j["weapon"] = (r.weapon_class >= 0 && r.weapon_class <= static_cast<int>(WeaponClass::Other))
                       ? weapon_class_name(static_cast<WeaponClass>(r.weapon_class))
                       : "other";
+    j["bone"] = bone_name(r.bone);
     j["miss"] = r.miss;
     j["settled"] = r.settled;
     j["locked"] = r.locked;
     j["aborted"] = r.aborted;
+    j["abort_reason"] = abort_reason_name(static_cast<AbortReason>(r.abort_reason));
+    j["paused_by_override"] = r.paused_by_override;
+    j["override_pauses"] = r.override_pauses;
+    j["visibility_drops"] = r.visibility_drops;
     j["reaction_ms"] = r.reaction_ms;
     j["reaction_sampled_ms"] = r.reaction_sampled_ms;
     j["move_ms"] = r.move_ms;
@@ -87,7 +92,7 @@ json engagement_to_json(const EngagementRecord& r) {
 
 json session_to_json(const SessionReport& report) {
     json j;
-    j["schema"] = 2;
+    j["schema"] = 3;
     j["mode"] = report.mode;
     j["build"] = report.build;
     j["pid"] = report.pid;
@@ -117,7 +122,27 @@ json session_to_json(const SessionReport& report) {
                        {"ssg", c.weapon_ticks[3]},
                        {"pistol", c.weapon_ticks[4]},
                        {"deagle", c.weapon_ticks[5]},
-                       {"other", c.weapon_ticks[6]}}}};
+                       {"other", c.weapon_ticks[6]}}},
+                     {"bone_ticks", {{"head", c.bone_ticks[0]}, {"neck", c.bone_ticks[1]}, {"chest", c.bone_ticks[2]}}},
+                     {"safety",
+                      {{"key_release_aborts", c.key_release_aborts},
+                       {"focus_aborts", c.focus_aborts},
+                       {"panic_events", c.panic_events},
+                       {"override_pauses", c.override_pauses},
+                       {"visibility_denials", c.visibility_denials},
+                       {"visibility_grace_ticks", c.visibility_grace_ticks},
+                       {"visibility_drops", c.visibility_drops}}}};
+    j["gates"] = {{"keys",
+                   {{"aim", report.key_aim},
+                    {"aim_mode", report.key_aim_mode},
+                    {"triggerbot", report.key_triggerbot},
+                    {"triggerbot_mode", report.key_triggerbot_mode},
+                    {"panic", report.key_panic}}},
+                  {"visible_only", report.visible_only},
+                  {"bone_mix", report.bone_mix},
+                  {"lock_stop_only", report.lock_stop_only},
+                  {"override_enabled", report.override_enabled},
+                  {"respect_manual", report.respect_manual}};
     j["assist"] = {
         {"rcs",
          {{"enabled", report.rcs_enabled},
@@ -128,9 +153,11 @@ json session_to_json(const SessionReport& report) {
           {"compensated_deg", c.rcs_deg_sum}}},
         {"scope",
          {{"mode", report.scope_mode},
+          {"respect_manual", report.respect_manual},
           {"armed_ticks", c.scope_ticks},
           {"clicks", c.scope_clicks},
-          {"releases", c.scope_releases}}},
+          {"releases", c.scope_releases},
+          {"manual_overrides", c.scope_manual_overrides}}},
         {"triggerbot",
          {{"enabled", report.triggerbot_enabled},
           {"armed_ticks", c.trigger_ticks},
@@ -140,7 +167,9 @@ json session_to_json(const SessionReport& report) {
           {"denied_distance", c.trigger_denied_distance},
           {"denied_hitchance", c.trigger_denied_hitchance},
           {"denied_scope", c.trigger_denied_scope},
-          {"denied_cooldown", c.trigger_denied_cooldown}}}};
+          {"denied_cooldown", c.trigger_denied_cooldown},
+          {"denied_weapon", c.trigger_denied_weapon},
+          {"denied_user", c.trigger_denied_user}}}};
     if (c.have_fov) {
         j["fov"] = {{"min", c.fov_min},
                     {"mean", c.target_ticks ? c.fov_sum / static_cast<double>(c.target_ticks) : 0.0},
@@ -188,6 +217,13 @@ json session_to_json(const SessionReport& report) {
                                  {"max", max_of(final_errors)}};
     totals["path_deg"] = {{"mean", mean_of(paths)}, {"median", percentile(paths, 0.5f)}};
     totals["overshoot_deg"] = {{"mean", mean_of(overshoots)}};
+    totals["aborts_by_reason"] = {{"key_release", c.key_release_aborts},
+                                   {"focus_lost", c.focus_aborts},
+                                   {"panic", c.panic_events},
+                                   {"override", c.override_pauses},
+                                   {"visibility", c.visibility_drops}};
+    totals["override_pauses"] = c.override_pauses;
+    totals["visibility_grace_ticks"] = c.visibility_grace_ticks;
     j["totals"] = totals;
     j["engagements"] = recs;
     return j;
@@ -271,12 +307,13 @@ void print_stats_json(const json& j) {
                      static_cast<unsigned long long>(r.value("events", 0ULL)),
                      static_cast<unsigned long long>(r.value("sends", 0ULL)),
                      r.value("compensated_deg", 0.0)));
-        log_info(fmt("scope ........ modo=%s ticks=%llu cliques=%llu releases=%llu",
+        log_info(fmt("scope ........ modo=%s ticks=%llu cliques=%llu releases=%llu manuais=%llu",
                      s.value("mode", std::string("?")).c_str(),
                      static_cast<unsigned long long>(s.value("armed_ticks", 0ULL)),
                      static_cast<unsigned long long>(s.value("clicks", 0ULL)),
-                     static_cast<unsigned long long>(s.value("releases", 0ULL))));
-        log_info(fmt("triggerbot ... %s ticks=%llu no_alvo=%llu disparos=%llu releases=%llu negados(dist=%llu hitchance=%llu scope=%llu cooldown=%llu)",
+                     static_cast<unsigned long long>(s.value("releases", 0ULL)),
+                     static_cast<unsigned long long>(s.value("manual_overrides", 0ULL))));
+        log_info(fmt("triggerbot ... %s ticks=%llu no_alvo=%llu disparos=%llu releases=%llu negados(dist=%llu hitchance=%llu scope=%llu cooldown=%llu arma=%llu usuario=%llu)",
                      tb.value("enabled", false) ? "sim" : "nao",
                      static_cast<unsigned long long>(tb.value("armed_ticks", 0ULL)),
                      static_cast<unsigned long long>(tb.value("on_target_ticks", 0ULL)),
@@ -285,7 +322,27 @@ void print_stats_json(const json& j) {
                      static_cast<unsigned long long>(tb.value("denied_distance", 0ULL)),
                      static_cast<unsigned long long>(tb.value("denied_hitchance", 0ULL)),
                      static_cast<unsigned long long>(tb.value("denied_scope", 0ULL)),
-                     static_cast<unsigned long long>(tb.value("denied_cooldown", 0ULL))));
+                     static_cast<unsigned long long>(tb.value("denied_cooldown", 0ULL)),
+                     static_cast<unsigned long long>(tb.value("denied_weapon", 0ULL)),
+                     static_cast<unsigned long long>(tb.value("denied_user", 0ULL))));
+    }
+    if (counters.contains("safety") && counters["safety"].is_object()) {
+        const auto& sf = counters["safety"];
+        log_info(fmt("seguranca .... key_release=%llu foco=%llu panic=%llu override=%llu visibilidade(negados=%llu graca=%llu quedas=%llu)",
+                     static_cast<unsigned long long>(sf.value("key_release_aborts", 0ULL)),
+                     static_cast<unsigned long long>(sf.value("focus_aborts", 0ULL)),
+                     static_cast<unsigned long long>(sf.value("panic_events", 0ULL)),
+                     static_cast<unsigned long long>(sf.value("override_pauses", 0ULL)),
+                     static_cast<unsigned long long>(sf.value("visibility_denials", 0ULL)),
+                     static_cast<unsigned long long>(sf.value("visibility_grace_ticks", 0ULL)),
+                     static_cast<unsigned long long>(sf.value("visibility_drops", 0ULL))));
+    }
+    if (counters.contains("bone_ticks") && counters["bone_ticks"].is_object()) {
+        const auto& bt = counters["bone_ticks"];
+        log_info(fmt("ossos ........ cabeca=%llu pescoco=%llu peito=%llu",
+                     static_cast<unsigned long long>(bt.value("head", 0ULL)),
+                     static_cast<unsigned long long>(bt.value("neck", 0ULL)),
+                     static_cast<unsigned long long>(bt.value("chest", 0ULL))));
     }
     const auto& t = j.at("totals");
     log_info(fmt("engajamentos . total=%d travados=%d abortados=%d misses=%d settled_rate=%.2f on_target=%.2f miss_rate=%.2f",
@@ -312,10 +369,12 @@ void print_stats_json(const json& j) {
             break;
         }
         const std::string weapon = e.value("weapon", std::string("?"));
-        log_info(fmt("  eng #%d alvo=%d arma=%s miss=%s travado=%s reacao=%.0fms aquisicao=%.0fms erro=%.2fdeg inicial=%.2fdeg passos=%.1fdeg",
-                     shown + 1, e.value("entity_index", -1), weapon.c_str(), e.value("miss", false) ? "sim" : "nao",
-                     e.value("settled", false) ? "sim" : "nao", e.value("reaction_ms", 0.0f),
-                     e.value("acquire_ms", 0.0f), e.value("final_error_deg", 0.0f),
+        const std::string bone = e.value("bone", std::string("?"));
+        const std::string why = e.value("abort_reason", std::string("none"));
+        log_info(fmt("  eng #%d alvo=%d arma=%s osso=%s miss=%s travado=%s aborto=%s reacao=%.0fms aquisicao=%.0fms erro=%.2fdeg inicial=%.2fdeg passos=%.1fdeg",
+                     shown + 1, e.value("entity_index", -1), weapon.c_str(), bone.c_str(),
+                     e.value("miss", false) ? "sim" : "nao", e.value("settled", false) ? "sim" : "nao", why.c_str(),
+                     e.value("reaction_ms", 0.0f), e.value("acquire_ms", 0.0f), e.value("final_error_deg", 0.0f),
                      e.value("initial_error_deg", 0.0f), e.value("path_deg", 0.0f)));
         ++shown;
     }

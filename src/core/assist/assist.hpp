@@ -47,17 +47,24 @@ struct ScopeStep {
     bool clicked = false;
     bool released = false;
     bool suppressed = false;
+    bool manual_override = false;
+    bool manual_override_started = false;
     int zoom = 0;
     int desired_zoom = 0;
 };
 
 class ScopeController {
 public:
+    // assist_armed = alguma assistencia armada (tecla de mira ou triggerbot);
+    // sem ela o autoscope nao inicia clique. Em Auto, mudancas de zoom que nao
+    // vieram do nosso clique sao tratadas como escolha manual do usuario e
+    // respeitadas por manual_override_ms (respect_manual).
     ScopeStep tick(uint64_t now_ms, WeaponClass wc, const WeaponState& ws, bool has_target,
-                   const ScopeSettings& cfg, IMouseSink& mouse, bool focused);
+                   const ScopeSettings& cfg, IMouseSink& mouse, bool focused, bool assist_armed = true);
     void cancel(IMouseSink& mouse, uint64_t now_ms);
     void reset() noexcept;
     bool right_down() const noexcept { return down_; }
+    uint64_t manual_events() const noexcept { return manual_events_; }
 
 private:
     bool down_ = false;
@@ -68,6 +75,10 @@ private:
     uint64_t last_target_ms_ = 0;
     int desired_zoom_ = 0;
     bool ever_target_ = false;
+    int last_zoom_ = -1;
+    bool have_zoom_ = false;
+    uint64_t manual_until_ms_ = 0;
+    uint64_t manual_events_ = 0;
 };
 
 // Triggerbot por m_iIDEntIndex: resolve o indice para o pawn, valida inimigo
@@ -81,6 +92,8 @@ struct TriggerContext {
     WeaponClass wc = WeaponClass::Other;
     bool scope_allowed = true;
     bool focused = true;
+    bool gate_open = true;      // tecla do triggerbot aberta (hold/toggle/always) e sem panic/override
+    bool user_firing = false;   // botao esquerdo fisico pressionado (nao injeta clique por cima)
     uint64_t now_ms = 0;
 };
 
@@ -91,6 +104,8 @@ struct TriggerStep {
     bool denied_hitchance = false;
     bool denied_scope = false;
     bool denied_cooldown = false;
+    bool denied_weapon = false;  // arma ativa nao e arma de fogo (faca/granela/etc.)
+    bool denied_user = false;    // defer_when_user_firing: usuario ja esta atirando
     bool fired = false;
     bool holding = false;
     bool released = false;

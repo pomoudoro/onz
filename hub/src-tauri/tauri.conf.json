@@ -12,12 +12,13 @@
       {
         "label": "main",
         "title": "ONZ / CS2",
-        "width": 1040,
-        "height": 760,
-        "minWidth": 900,
-        "minHeight": 640,
+        "width": 1180,
+        "height": 780,
+        "minWidth": 980,
+        "minHeight": 680,
         "center": true,
         "resizable": true,
+        "theme": "Dark",
         "backgroundColor": "#0A0C0F"
       }
     ],

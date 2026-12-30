@@ -1,0 +1,174 @@
+# Checklist de melhorias — refinamentos v0.2 (config v4)
+
+Data: 30/12/2026 · alvo: CS2 build `27459479` (Patch 1.42.0.2, `dwBuildNumber=14202`)
+Base: revisão de humanizer/legit do plano v1.3 + pedido de presets por público.
+Escopo: `onz-core`, `onz-hub`, `onz-panel`, config/presets, testes, docs e pacote.
+Fora do lote: hardening/auditoria estilo-VAC (S2.4 do plano) e pesquisa S3.
+
+## Itens
+
+| # | Item | Estado | Onde | Verificação |
+|---|---|---|---|---|
+| 1 | Keybinds por ação + panic | feito | `src/core/input/keys.{hpp,cpp}`, `src/core/config/config.{hpp,cpp}`, `src/core/main.cpp` | `core_tests` grupo `keys`; `config` valida bindings; log `teclas .......` |
+| 2 | Anti-briga / override humano | feito | `src/core/human/human.{hpp,cpp}`, `src/core/main.cpp` | `core_tests` grupo `override`; `humanizer` testa pausa/retomada |
+| 3 | Scope manual respeitado | feito | `src/core/assist/assist.{hpp,cpp}`, `src/core/main.cpp` | `core_tests` grupo `scope`; stats `scope_manual_overrides` |
+| 4 | Triggerbot seguro | feito | `src/core/assist/assist.{hpp,cpp}`, `src/core/main.cpp` | `core_tests` grupo `scope`; gates e releases no loop |
+| 5 | Visibilidade / anti-parede | feito | `src/core/target/target.{hpp,cpp}`, `src/core/main.cpp` | `core_tests` grupo `target`; dry-run `visivel=sim`/`visibilidade_negados` |
+| 6 | Variação de ossos (cabeça/pescoço/peito) | feito | `src/core/target/target.{hpp,cpp}`, `src/core/main.cpp` | `core_tests` grupo `bones`; stats `bone_ticks` |
+| 7 | Lead por velocidade real | feito | `src/core/entities/entities.{hpp,cpp}`, `src/core/target/target.{hpp,cpp}` | `core_tests` grupo `target`; offset `m_vecAbsVelocity` verificado |
+| 8 | Refinos de humanizer e perfis | feito | `src/core/human/human.{hpp,cpp}`, `config/default.json` | `core_tests` grupos `humanizer`/`config` |
+| 9 | Config v4 + migração + validação | feito | `src/core/config/config.{hpp,cpp}`, `hub/src-tauri/src/lib.rs` | `core_tests` grupo `config`; teste Rust `presets_validate_and_migrate_old_local_config` |
+| 10 | Presets por público | feito | `config/presets/{casual,pro,streamer,rage}.json` | teste Rust de presets; dry-run CLI nos 4 + default/local |
+| 11 | Testes C++ do core | feito | `tests/core_tests.cpp`, `CMakeLists.txt` | `ctest` 1/1; 7 grupos PASS |
+| 12 | Hub: editor v4, presets, stats v3 | feito | `hub/src-tauri/src/lib.rs`, `hub/ui/{index.html,app.js,styles.css}` | `cargo test --release` 8/8; `node --check hub/ui/app.js`; QA visual |
+| 13 | Instalador/pacote com presets | feito | `tools/package_release.ps1`, `installer/onz.iss` | `package_release.ps1 -SignUpdate`; instalação silenciosa em dir temp |
+| 14 | Docs (checklist, README, hub, validation, offsets) | feito | `docs/` | revisão neste lote |
+
+## Detalhes por item
+
+### 1. Keybinds e panic
+
+- `keys` no config v4: `aim` (default `xbutton2`, modo `hold`), `triggerbot`
+  (default `xbutton1`, modo `hold`), `panic` (default `end`).
+- `parse_key_name` aceita botões laterais (`xbutton1`/`xbutton2`/`x1`/`x2`/
+  `mouse4`/`mouse5`), `mbutton`, `end/home/insert/delete/pgup/pgdn/pause/scroll/
+  capslock/numlock/tab/space/enter/esc/backspace`, setas, `shift/ctrl/alt` (+l/r),
+  `f1..f16`, letras, dígitos, `` ` ``/`~` e `always`/`none`; rejeita
+  `lbutton`/`rbutton` (reservados para tiro/mira).
+- Modos `hold`/`toggle`/`always`; `always` só para mira/triggerbot — o panic exige
+  tecla física. O panic fecha os dois gates, solta botões e zera os toggles;
+  depois de desarmar é preciso pressionar de novo para rearmar.
+- `KeyGate` é lógica pura testável (`tests/core_tests.cpp` grupo `keys`); a sonda
+  física (`GetAsyncKeyState`) fica separada em `poll_keys`.
+
+### 2. Anti-briga / override humano
+
+- `HumanOverrideDetector` (`human.cpp`): enquanto o humanizer controla a mira, se
+  o cursor desviar do ponto previsto além de `override_residual_deg` (0.25°) por
+  mais de `override_window_ms` (80 ms), assume que o jogador está puxando o mouse
+  e pausa a mira por `override_pause_ms` (300 ms); o engajamento continua e é
+  marcado com `paused_by_override`/`override_pauses`.
+- Config: `humanizer.override_enabled` (default `true`), `override_residual_deg`
+  0.05..5, `override_window_ms` 10..500, `override_pause_ms` 50..2000.
+- Stats: contador `override_pauses` e aborto com motivo (`AbortReason::Override`).
+
+### 3. Scope manual (AWP/SSG)
+
+- `scope.respect_manual=true`: em modo auto, se o `m_zoomLevel` mudar sem ter sido
+  clique do controller, o controller trata como escolha manual do jogador e não
+  briga por `scope.manual_override_ms` (default 1500 ms). Contador
+  `scope_manual_overrides`.
+- `ScopeController::tick` só clica com `assist_armed` (tecla de mira ou triggerbot
+  aberta); sem assistência armada o autoscope não inicia clique.
+- Mantém o comportamento S2.3: clique só quando o estado observado pede troca,
+  espera mudança de `m_zoomLevel` (timeout 450 ms), segura 50 ms, solta 250 ms,
+  cooldown 300 ms, release do botão direito em perda de foco/saída.
+
+### 4. Triggerbot seguro
+
+- Default `triggerbot.enabled=false`; exige tecla do triggerbot aberta e sem
+  panic/override; `gate_open=false` quando a tecla está solta.
+- `defer_when_user_firing=true` (default): não injeta clique enquanto o botão
+  esquerdo físico está pressionado — o jogador manda. Stats: `denied_user`.
+- Só atira com arma de fogo ativa (`weapon_def_is_firearm`), negando faca,
+  granada, C4 e taser — stats: `denied_weapon`.
+- Mantém distância (`max_distance_m`), hitchance por `m_fAccuracyPenalty`
+  (`min_hitchance`, `accuracy_zero`), `scope_allowed`, delay/hold/cooldown e
+  release forçado em perda de foco, desligamento e saída.
+
+### 5. Visibilidade / anti-parede
+
+- `aim.visible_only=true` (default): alvo precisa de `m_bSpottedByMask` do jogador
+  local. Alvo travado que sai de vista é mantido por `visibility_grace_ms`
+  (default 100 ms) e então derrubado; candidatos não vistos contam em
+  `visibility_denials` (`unseen_skipped` por tick).
+- `aim.max_distance_m` (0 = sem limite) descarta alvos distantes (`far_skipped`).
+- Stats: `visibility_denials`, `visibility_grace_ticks`, `visibility_drops`;
+  aborto `AbortReason::Visibility`.
+
+### 6. Variação de ossos
+
+- `BoneMixer` sorteia `head`/`neck`/`chest` no início de cada engajamento e mantém
+  o osso fixo até o fim; pesos por classe de arma (AK/M4 65/15/20, AWP/SSG
+  80/10/10, pistola 35/20/45, Deagle 55/15/30, outras/SMG 30/25/45), trava de
+  repetição contra o último osso e `bone_mix_distance_bias` opcional
+  (≥30 m empurra peso do peito para a cabeça; ≤12 m o contrário).
+- `kBoneChest` corrigido para `23` (o `4` anterior era `spine2`); fallback em
+  cadeia quando o osso pedido não está disponível. Config: `aim.bone_mix`,
+  `aim.bone_mix_distance_bias`; stats `bone_ticks[3]` e `bone` por engajamento.
+
+### 7. Lead por velocidade real
+
+- `m_vecAbsVelocity` (`C_BaseEntity`, offset `1016`, RVA `0x3F8`, Vector) passa a
+  alimentar `TargetLead::predict_point`: a predição desloca o ponto de mira por
+  `velocity × lead_ms` com EMA por entidade; alvo parado não desloca.
+  `aim.lead_ms` default 20 ms (range 0..150).
+
+### 8. Humanizer v4 e perfis
+
+- Correção por constante de tempo (`correction_tau_ms=35`), variação percentual
+  do tempo de movimento (`duration_jitter_pct=12`), arco lateral
+  (`arc_pct=10`), `lock_stop_only=true` (Locked sem micro-tracking).
+- Reação por perfil: AK 175, M4 170, AWP 225, SSG 205, pistola 160, Deagle 190,
+  Other 180 ms (faixa mínima 150–300 ms nos perfis legit).
+- Stop radius: AK/M4/Deagle 0.10°, AWP 0.08°, SSG 0.09°, pistola 0.13°;
+  `miss_pct=0` em todos.
+
+### 9–10. Config v4 e presets
+
+- Seções novas: `keys`; campos novos em `aim` (`visible_only`,
+  `visibility_grace_ms`, `max_distance_m`, `bone_mix`, `bone_mix_distance_bias`),
+  `humanizer` (`correction_tau_ms`, `duration_jitter_pct`, `arc_pct`,
+  `lock_stop_only`, bloco `override_*`), `scope` (`respect_manual`,
+  `manual_override_ms`) e `triggerbot` (`defer_when_user_firing`).
+- `version: 4`; migração preserva `mouse`/calibração e `aim` anteriores e herda os
+  defaults v4; o hub valida os mesmos ranges do core.
+- Presets em `config/presets/` (todos v4, mesma calibração de mouse):
+
+| Preset | Público | FOV | Tick | Lead | Visível | Mix ossos | RCS | Scope | Triggerbot | Teclas |
+|---|---|---:|---:|---:|---|---|---|---|---|---|
+| `casual` | usuário comum | 9.0° | 125 Hz | 20 ms | sim | sim | k=1.0 | auto | off | xbutton2/xbutton1 hold, panic end |
+| `pro` | jogador competitivo | 5.0° | 160 Hz | 25 ms | sim | sim + viés dist. | k=1.0 | auto | on (delay 45, hold 25, cd 140) | xbutton2/xbutton1 hold, panic end |
+| `streamer` | conteúdo sem vazar | 6.5° | 125 Hz | 18 ms | sim | sim | k=0.95 | auto | off | xbutton2/xbutton1 hold, panic end |
+| `rage` | "xitar no talo" | 45.0° | 250 Hz | 60 ms | não | sim | k=2.0 | auto zoom 2 | on (delay 0, hold 5, cd 0, dist 500, hitchance 0) | aim/triggerbot `always`, panic end |
+
+- `onz-core --preset <nome>` resolve `config/presets/<nome>.json` primeiro no
+  diretório do executável e depois no diretório atual (ou aceita caminho de
+  arquivo); o hub lista presets em `get_config` e aplica via `apply_preset`
+  (grava `config/local.json` atomicamente com backup `.bak`).
+
+### 11–13. Testes, hub e pacote
+
+- `tests/core_tests.cpp` — 7 grupos: `keys`, `config`, `humanizer`, `override`,
+  `bones`, `target`, `scope`; registrado no CTest como `onz_core_tests` (1/1).
+- Hub: `validate_config` v4, `validate_key_bindings`, `PresetView`/`read_presets`/
+  `apply_preset`, `SessionSummary`/stats v3 com os novos contadores, UI com 3 abas
+  (Início, Configuração, Diagnóstico), cards de Mira/Humanizer/RCS/Scope/
+  Triggerbot/Teclas & panic/Presets/Arquivo/Mouse.
+- `tools/package_release.ps1` copia `config/presets/*.json` para o stage;
+  `installer/onz.iss` instala `config\presets` e remove `config\local.json.bak`
+  no desinstalador.
+
+## Evidência deste lote (30/12/2026)
+
+| Checagem | Resultado |
+|---|---|
+| `ctest --test-dir build\x64-release --output-on-failure` | 1/1 passed (`onz_core_tests`, 7 grupos) |
+| `cargo test --release` com `ONZ_TEST_SIGNED_MANIFEST` | 8/8 passed |
+| `python tools\build_offsets.py --verify` | `VERIFY OK: 19 globais + 51 campos` |
+| `onz-core --verify --soak 2` (repo) | gate ok, 7/7 PASS, `SMOKE OK` |
+| Dry-run CLI 2 s por preset | default/local, casual, pro, streamer e rage: exit 0, 0 falhas de leitura; rage com `visibilidade_negados=0` |
+| `package_release.ps1 -SignUpdate` | stage 14 arquivos/15,0 MB; `ONZ-Setup-0.2.0.exe` 5,3 MB; `.sig` + `latest.json`; assinatura do manifesto == `.sig` |
+| Instalação silenciosa em dir temp | exit 0; layout com `config\presets\{casual,pro,streamer,rage}.json`; `onz-core 0.2.0`; `--verify --soak 1` 7/7 PASS `SMOKE OK`; `--dry-run --preset casual --duration 2` 245 ticks, 0 falhas; desinstalação exit 0 e removeu o diretório |
+
+## Limites (o que não foi verificado neste lote)
+
+- **Input ao vivo com teclado/mouse físicos:** gates de tecla, panic, override
+  humano, scope manual e `defer_when_user_firing` foram cobertos por testes
+  unitários C++ e pelo dry-run (sem `SendInput`); não houve nova sessão offline
+  com cliques reais nesta rodada. A validação ao vivo de mira/RCS/scope/
+  triggerbot continua sendo a S2.3 em [validation.md](validation.md).
+- **S2.4 do plano (hardening/auditoria estilo-VAC):** não executado — pendente.
+- **Updater ponta a ponta / tray:** mesmos limites de [hub.md](hub.md) (repo
+  privado sem release pública).
+- **FACEIT/GC:** fora do B1 usermode; o plano de pesquisa 2PC/HID é separado.

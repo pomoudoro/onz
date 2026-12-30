@@ -25,6 +25,9 @@ inline constexpr int kWeaponProfileCount = 6;  // AK, M4, AWP, SSG, Pistol, Deag
 const char* weapon_class_name(WeaponClass c);
 WeaponClass weapon_class_from_def_index(int def_index);
 bool weapon_class_is_sniper(WeaponClass c);
+// True para def indices de armas de fogo (rifles, SMGs, shotguns, pistolas,
+// sniper e metralhadoras); false para facas, granadas, C4, taser e outros.
+bool weapon_def_is_firearm(int def_index);
 
 // Fator de escala dos counts/grau sob luneta, medido em runtime na build
 // 27459479: zoom 1 = 2.25x para AWP/SSG; zoom 2 = 9x (AWP) e 6x (SSG).
@@ -35,8 +38,8 @@ struct HumanParams {
     float reaction_min_ms = 150.0f;
     float reaction_max_ms = 300.0f;
     float ease = 4.0f;
-    // Jitter inicial do ponto de mira (disco uniforme). No humanizer v2 ele
-    // decai ate zero durante a correcao: a mira converge para o ponto real.
+    // Jitter inicial do ponto de mira (disco uniforme). Decai ate zero durante
+    // a correcao: a mira converge para o ponto real.
     float jitter_deg = 0.35f;
     float overshoot_pct = 2.0f;
     // Tolerancia de travamento (graus). Quanto menor, mais preciso o lock.
@@ -54,7 +57,16 @@ struct HumanizerConfig {
     std::array<HumanParams, kWeaponProfileCount> per_weapon{};
     uint64_t seed = 0;  // 0 = seed aleatoria por sessao
     float lost_grace_ms = 150.0f;
-    float correction_gain = 0.55f;
+    float correction_gain = 0.55f;       // fallback se correction_tau_ms <= 0
+    float correction_tau_ms = 35.0f;     // constante de tempo da correcao (ms)
+    float duration_jitter_pct = 12.0f;   // variacao percentual do tempo de movimento
+    float arc_pct = 10.0f;               // arco lateral (% do erro inicial)
+    bool lock_stop_only = true;          // Locked nao faz micro-tracking
+    // Anti-briga: detector de takeover humano.
+    bool override_enabled = true;
+    float override_residual_deg = 0.25f;
+    float override_window_ms = 80.0f;
+    float override_pause_ms = 300.0f;
 
     HumanParams params_for(WeaponClass w) const;
 };
@@ -63,13 +75,31 @@ enum class HumanPhase : int { Idle = 0, Reacting, Moving, Correcting, Locked };
 
 const char* human_phase_name(HumanPhase p);
 
+enum class AbortReason : int {
+    None = 0,
+    TargetLost,
+    KeyRelease,
+    FocusLost,
+    Panic,
+    Override,
+    Visibility,
+    SessionEnd,
+};
+
+const char* abort_reason_name(AbortReason r);
+
 struct EngagementRecord {
     int entity_index = -1;
     int weapon_class = static_cast<int>(WeaponClass::Other);
+    int bone = 7;  // osso efetivamente mirado (head/neck/chest)
+    uint8_t abort_reason = static_cast<uint8_t>(AbortReason::None);
     bool miss = false;
     bool settled = false;
     bool locked = false;
     bool aborted = false;
+    bool paused_by_override = false;  // sofreu takeover humano durante o engajamento
+    uint32_t override_pauses = 0;
+    uint32_t visibility_drops = 0;
     uint64_t start_ms = 0;
     uint64_t react_done_ms = 0;
     uint64_t move_start_ms = 0;
@@ -105,12 +135,11 @@ struct HumanStep {
     HumanPhase phase = HumanPhase::Idle;
 };
 
-// Humanizer v2 (precisao): reacao 150-300 ms (default 180), ease 4
-// (ease-out), jitter inicial que decai ate zero, overshoot 2% + correcao,
-// stop radius ~0.12 grau, miss 0%, perfil por arma, seed por sessao.
-// Correcao proporcional continua e tracking fino no estado Locked mantem a
-// mira no ponto real (inclusive com lead de movimento). Trabalha em graus;
-// quem converte em counts e o modulo aim.
+// Humanizer v4 (legit): reacao 150-300 ms por arma, ease-out, jitter inicial
+// que decai ate zero, overshoot + arco lateral com variacao de duracao,
+// correcao por constante de tempo tau (~35 ms), Locked stop-only (sem
+// micro-tracking), stop radius apertado por arma, miss 0%, seed por sessao.
+// Trabalha em graus; quem converte em counts e o modulo aim.
 class Humanizer {
 public:
     explicit Humanizer(const HumanizerConfig& cfg, uint64_t seed_override = 0);
@@ -118,13 +147,18 @@ public:
     uint64_t seed() const noexcept { return seed_; }
     void set_weapon(WeaponClass w) noexcept { weapon_ = w; }
     WeaponClass weapon() const noexcept { return weapon_; }
+    void set_bone(int bone) noexcept { bone_ = bone; }
+    int bone() const noexcept { return bone_; }
 
     // desired_true = ponto real do alvo (cabeca/osso) para metricas de erro.
     // desired_aim  = ponto desejado com lead de movimento (pode ser igual).
     HumanStep tick(uint64_t now_ms, int target_entity_index, const QAngle& current, const QAngle& desired_true,
                    const QAngle& desired_aim, bool target_valid, float fov_deg);
 
+    // Encerra o engajamento atual (fim natural: alvo perdido/sessao).
     void finish(uint64_t now_ms);
+    // Aborta o engajamento ativo registrando o motivo (tecla/foco/panic/override).
+    bool abort(uint64_t now_ms, AbortReason reason);
 
     HumanPhase phase() const noexcept { return phase_; }
     bool idle() const noexcept { return phase_ == HumanPhase::Idle; }
@@ -135,17 +169,19 @@ public:
     const HumanizerConfig& config() const noexcept { return cfg_; }
 
 private:
-    void finalize(uint64_t now_ms, bool aborted);
+    void finalize(uint64_t now_ms, bool aborted, AbortReason reason);
     void begin_engagement(uint64_t now_ms, int target_id, const QAngle& desired_true, float fov_deg);
     HumanParams active_params() const;
     float next_unit();
     float next_range(float lo, float hi);
     float next_normal(float mean, float stddev);
+    float correction_alpha(uint64_t now_ms) const;
 
     HumanizerConfig cfg_;
     uint64_t seed_ = 0;
     std::mt19937_64 rng_;
     WeaponClass weapon_ = WeaponClass::Other;
+    int bone_ = 7;
 
     HumanPhase phase_ = HumanPhase::Idle;
     int target_id_ = -1;
@@ -168,7 +204,44 @@ private:
     float move_time_ms_ = 0.0f;
     float s_prev_ = 0.0f;
     uint64_t last_valid_ms_ = 0;
+    uint64_t last_tick_ms_ = 0;
+    bool have_last_tick_ = false;
     float last_fov_deg_ = 0.0f;
+};
+
+// Anti-briga (camada 3): detecta movimento humano comparando os angulos
+// observados (view angles crus) com a referencia esperada (ultimo angulo
+// sincronizado + graus que NOS enviamos via SendInput). Se o residuo passar
+// de residual_deg dentro da janela window_ms, dispara pausa de pause_ms.
+class HumanOverrideDetector {
+public:
+    void configure(const HumanizerConfig& cfg) noexcept;
+    // Retorna true no tick em que um takeover humano foi detectado.
+    // assist_active=false (sem tecla/foco/fora de pausa) zera a referencia.
+    bool update(uint64_t now_ms, const QAngle& view_angles, float sent_yaw_deg, float sent_pitch_deg,
+                bool assist_active) noexcept;
+    bool active(uint64_t now_ms) const noexcept { return now_ms < until_ms_; }
+    void reset() noexcept;
+    uint64_t pauses() const noexcept { return pauses_; }
+    uint64_t until_ms() const noexcept { return until_ms_; }
+    bool enabled() const noexcept { return enabled_; }
+
+private:
+    static constexpr int kMaxPending = 16;
+    bool enabled_ = true;
+    float residual_deg_ = 0.25f;
+    float window_ms_ = 80.0f;
+    float pause_ms_ = 300.0f;
+    bool have_ = false;
+    QAngle ref_{};
+    uint64_t last_ms_ = 0;
+    uint64_t until_ms_ = 0;
+    uint64_t pauses_ = 0;
+    // Fila de deltas enviados que o jogo ainda pode nao ter aplicado (latencia
+    // de 1+ frames/ticks). A referencia esperada considera prefixos aplicados.
+    float pending_yaw_[kMaxPending]{};
+    float pending_pitch_[kMaxPending]{};
+    int pending_count_ = 0;
 };
 
 }  // namespace onz

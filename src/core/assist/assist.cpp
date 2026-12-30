@@ -77,7 +77,7 @@ void RcsController::reset() noexcept {
 // ----------------------------------------------------------------- Scope ---
 
 ScopeStep ScopeController::tick(uint64_t now_ms, WeaponClass wc, const WeaponState& ws, bool has_target,
-                                const ScopeSettings& cfg, IMouseSink& mouse, bool focused) {
+                                const ScopeSettings& cfg, IMouseSink& mouse, bool focused, bool assist_armed) {
     ScopeStep out;
     out.zoom = ws.valid ? ws.zoom_level : 0;
 
@@ -104,6 +104,9 @@ ScopeStep ScopeController::tick(uint64_t now_ms, WeaponClass wc, const WeaponSta
         last_target_ms_ = 0;
         pending_ = false;
         click_from_zoom_ = -1;
+        have_zoom_ = false;
+        last_zoom_ = -1;
+        manual_until_ms_ = 0;
         return out;
     }
 
@@ -111,17 +114,52 @@ ScopeStep ScopeController::tick(uint64_t now_ms, WeaponClass wc, const WeaponSta
 
     // CS2 aplica o toggle de zoom na soltura do botao direito; o clique so e
     // confirmado quando m_zoomLevel muda. Enquanto pendente, nao reenvia.
-    if (pending_ && ws.zoom_level != click_from_zoom_) pending_ = false;
+    const int cur_zoom = ws.zoom_level;
+    bool caused_by_us = false;
+    if (pending_ && cur_zoom != click_from_zoom_) {
+        pending_ = false;
+        caused_by_us = true;
+    }
+    const bool zoom_changed = have_zoom_ && cur_zoom != last_zoom_;
+    last_zoom_ = cur_zoom;
+    have_zoom_ = true;
 
     if (cfg.mode == ScopeMode::Scope) {
-        desired_zoom_ = ws.zoom_level;
+        desired_zoom_ = cur_zoom;
         out.desired_zoom = desired_zoom_;
-        out.allowed = ws.is_scoped && ws.zoom_level >= 1;
+        out.allowed = ws.is_scoped && cur_zoom >= 1;
         return out;
     }
 
-    // Auto (autoscope).
-    if (has_target) {
+    // Auto (autoscope): mudanca de zoom que nao veio do nosso clique e escolha
+    // manual do usuario. Com respect_manual, nao brigamos com ela por
+    // manual_override_ms e liberamos mira/trigger no estado escolhido.
+    const uint64_t manual_ms =
+        static_cast<uint64_t>(std::max(50.0f, std::min(cfg.manual_override_ms, 5000.0f)));
+    if (cfg.respect_manual && zoom_changed && !caused_by_us) {
+        manual_until_ms_ = now_ms + manual_ms;
+        ++manual_events_;
+        out.manual_override_started = true;
+        ever_target_ = false;
+        last_target_ms_ = 0;
+        desired_zoom_ = 0;
+    }
+    const bool manual = manual_until_ms_ != 0 && now_ms < manual_until_ms_;
+    if (manual_until_ms_ != 0 && now_ms >= manual_until_ms_) {
+        manual_until_ms_ = 0;
+        ever_target_ = false;
+        last_target_ms_ = 0;
+    }
+    if (manual) {
+        out.manual_override = true;
+        desired_zoom_ = cur_zoom;
+        out.desired_zoom = cur_zoom;
+        out.allowed = true;  // respeita o estado atual do usuario
+        return out;
+    }
+
+    const bool want_target = has_target && assist_armed;
+    if (want_target) {
         last_target_ms_ = now_ms;
         ever_target_ = true;
         desired_zoom_ = cfg.zoom > 0 ? cfg.zoom : 1;
@@ -142,7 +180,8 @@ ScopeStep ScopeController::tick(uint64_t now_ms, WeaponClass wc, const WeaponSta
     // quando esta fechada em zoom 0 e o alvo pede luneta.
     const bool can_toggle = ws.is_scoped ? (ws.zoom_level != desired_zoom_)
                                          : (desired_zoom_ > 0 && ws.zoom_level == 0);
-    if (!pending_ && !down_ && cooldown_ok && can_toggle) {
+    const bool click_allowed = assist_armed || desired_zoom_ == 0;
+    if (!pending_ && !down_ && cooldown_ok && can_toggle && click_allowed) {
         if (!focused) {
             out.suppressed = true;
         } else if (mouse.button(MouseButton::Right, true)) {
@@ -181,6 +220,9 @@ void ScopeController::reset() noexcept {
     last_target_ms_ = 0;
     desired_zoom_ = 0;
     ever_target_ = false;
+    last_zoom_ = -1;
+    have_zoom_ = false;
+    manual_until_ms_ = 0;
 }
 
 // --------------------------------------------------------------- Trigger ---
@@ -189,14 +231,18 @@ TriggerStep Triggerbot::tick(const TriggerContext& ctx, const TriggerbotSettings
     TriggerStep out;
     const uint64_t now = ctx.now_ms;
 
-    if (!cfg.enabled) {
+    const uint64_t cooldown_ms_cfg = static_cast<uint64_t>(std::max(0.0f, std::min(cfg.cooldown_ms, 10000.0f)));
+
+    if (!cfg.enabled || !ctx.gate_open) {
         if (holding_) {
             (void)mouse.button(MouseButton::Left, false);
             holding_ = false;
             out.released = true;
+            cooldown_until_ms_ = now + cooldown_ms_cfg;
         }
         pending_since_ms_ = 0;
         pending_entity_ = -1;
+        out.armed = cfg.enabled && ctx.gate_open;
         return out;
     }
     out.armed = true;
@@ -210,8 +256,7 @@ TriggerStep Triggerbot::tick(const TriggerContext& ctx, const TriggerbotSettings
             holding_ = false;
             out.holding = false;
             out.released = true;
-            const uint64_t cd = static_cast<uint64_t>(std::max(0.0f, std::min(cfg.cooldown_ms, 10000.0f)));
-            cooldown_until_ms_ = now + cd;
+            cooldown_until_ms_ = now + cooldown_ms_cfg;
         }
     }
 
@@ -221,8 +266,7 @@ TriggerStep Triggerbot::tick(const TriggerContext& ctx, const TriggerbotSettings
             holding_ = false;
             out.holding = false;
             out.released = true;
-            cooldown_until_ms_ =
-                now + static_cast<uint64_t>(std::max(0.0f, std::min(cfg.cooldown_ms, 10000.0f)));
+            cooldown_until_ms_ = now + cooldown_ms_cfg;
         }
         pending_since_ms_ = 0;
         pending_entity_ = -1;
@@ -235,6 +279,20 @@ TriggerStep Triggerbot::tick(const TriggerContext& ctx, const TriggerbotSettings
     };
 
     if (!ctx.local || !ctx.entities || !ctx.snap || !ctx.ws || !ctx.ws->valid) {
+        clear_pending();
+        return out;
+    }
+
+    // Seguranca: so dispara com arma de fogo (nunca faca/granela/taser/C4).
+    if (!weapon_def_is_firearm(ctx.ws->def_index)) {
+        if (holding_) {
+            (void)mouse.button(MouseButton::Left, false);
+            holding_ = false;
+            out.holding = false;
+            out.released = true;
+            cooldown_until_ms_ = now + cooldown_ms_cfg;
+        }
+        out.denied_weapon = true;
         clear_pending();
         return out;
     }
@@ -294,6 +352,12 @@ TriggerStep Triggerbot::tick(const TriggerContext& ctx, const TriggerbotSettings
         return out;
     }
     if (holding_) return out;
+    // Nao injeta clique por cima do botao esquerdo fisico do usuario.
+    if (cfg.defer_when_user_firing && ctx.user_firing) {
+        out.denied_user = true;
+        clear_pending();
+        return out;
+    }
     if (now < cooldown_until_ms_) {
         out.denied_cooldown = true;
         return out;

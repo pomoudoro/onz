@@ -1,0 +1,187 @@
+{
+  "version": 4,
+  "aim": {
+    "enabled": true,
+    "tick_hz": 250.0,
+    "lead_ms": 60.0,
+    "fov_deg": 45.0,
+    "bone": "head",
+    "target": "crosshair",
+    "hysteresis": 1.5,
+    "hysteresis_margin_deg": 0.5,
+    "distance_switch_ratio": 0.85,
+    "hp_switch_margin": 5,
+    "ignore_teammates": true,
+    "visible_only": false,
+    "visibility_grace_ms": 0.0,
+    "max_distance_m": 0.0,
+    "bone_mix": true,
+    "bone_mix_distance_bias": false
+  },
+  "mouse": {
+    "sensitivity": 2.0,
+    "m_yaw": 0.022,
+    "m_pitch": 0.022,
+    "counts_per_degree_x": 0.0,
+    "counts_per_degree_y": 0.0,
+    "calibrated": false,
+    "calibrated_at": "",
+    "calibration_build": 0
+  },
+  "humanizer": {
+    "seed": 0,
+    "lost_grace_ms": 400.0,
+    "correction_gain": 0.85,
+    "base": {
+      "reaction_ms": 25.0,
+      "reaction_min_ms": 10.0,
+      "reaction_max_ms": 45.0,
+      "ease": 8.0,
+      "jitter_deg": 0.02,
+      "overshoot_pct": 0.0,
+      "stop_radius_deg": 0.04,
+      "miss_pct": 0.0,
+      "move_time_base_ms": 6.0,
+      "move_time_per_deg_ms": 0.8,
+      "move_time_min_ms": 6.0,
+      "move_time_max_ms": 35.0
+    },
+    "weapons": {
+      "ak": {
+        "reaction_ms": 22.0,
+        "reaction_min_ms": 10.0,
+        "reaction_max_ms": 40.0,
+        "ease": 8.0,
+        "jitter_deg": 0.02,
+        "overshoot_pct": 0.0,
+        "stop_radius_deg": 0.04,
+        "miss_pct": 0.0,
+        "move_time_base_ms": 6.0,
+        "move_time_per_deg_ms": 0.8,
+        "move_time_min_ms": 6.0,
+        "move_time_max_ms": 35.0
+      },
+      "m4": {
+        "reaction_ms": 22.0,
+        "reaction_min_ms": 10.0,
+        "reaction_max_ms": 40.0,
+        "ease": 8.0,
+        "jitter_deg": 0.02,
+        "overshoot_pct": 0.0,
+        "stop_radius_deg": 0.04,
+        "miss_pct": 0.0,
+        "move_time_base_ms": 6.0,
+        "move_time_per_deg_ms": 0.8,
+        "move_time_min_ms": 6.0,
+        "move_time_max_ms": 35.0
+      },
+      "awp": {
+        "reaction_ms": 28.0,
+        "reaction_min_ms": 10.0,
+        "reaction_max_ms": 45.0,
+        "ease": 8.0,
+        "jitter_deg": 0.015,
+        "overshoot_pct": 0.0,
+        "stop_radius_deg": 0.035,
+        "miss_pct": 0.0,
+        "move_time_base_ms": 7.0,
+        "move_time_per_deg_ms": 0.9,
+        "move_time_min_ms": 6.0,
+        "move_time_max_ms": 35.0
+      },
+      "ssg": {
+        "reaction_ms": 26.0,
+        "reaction_min_ms": 10.0,
+        "reaction_max_ms": 45.0,
+        "ease": 8.0,
+        "jitter_deg": 0.015,
+        "overshoot_pct": 0.0,
+        "stop_radius_deg": 0.035,
+        "miss_pct": 0.0,
+        "move_time_base_ms": 7.0,
+        "move_time_per_deg_ms": 0.9,
+        "move_time_min_ms": 6.0,
+        "move_time_max_ms": 35.0
+      },
+      "pistol": {
+        "reaction_ms": 20.0,
+        "reaction_min_ms": 10.0,
+        "reaction_max_ms": 40.0,
+        "ease": 8.0,
+        "jitter_deg": 0.02,
+        "overshoot_pct": 0.0,
+        "stop_radius_deg": 0.04,
+        "miss_pct": 0.0,
+        "move_time_base_ms": 6.0,
+        "move_time_per_deg_ms": 0.8,
+        "move_time_min_ms": 6.0,
+        "move_time_max_ms": 35.0
+      },
+      "deagle": {
+        "reaction_ms": 24.0,
+        "reaction_min_ms": 10.0,
+        "reaction_max_ms": 42.0,
+        "ease": 8.0,
+        "jitter_deg": 0.02,
+        "overshoot_pct": 0.0,
+        "stop_radius_deg": 0.04,
+        "miss_pct": 0.0,
+        "move_time_base_ms": 6.0,
+        "move_time_per_deg_ms": 0.85,
+        "move_time_min_ms": 6.0,
+        "move_time_max_ms": 35.0
+      }
+    },
+    "correction_tau_ms": 8.0,
+    "duration_jitter_pct": 0.0,
+    "arc_pct": 0.0,
+    "lock_stop_only": false,
+    "override_enabled": false,
+    "override_residual_deg": 0.05,
+    "override_window_ms": 10.0,
+    "override_pause_ms": 50.0
+  },
+  "rcs": {
+    "enabled": true,
+    "strength": 2.0,
+    "max_step_deg": 45.0,
+    "tail_ms": 1000.0,
+    "weapons": {
+      "ak": true,
+      "m4": true,
+      "awp": true,
+      "ssg": true,
+      "pistol": true,
+      "deagle": true
+    }
+  },
+  "scope": {
+    "mode": "auto",
+    "zoom": 2,
+    "toggle_cooldown_ms": 60.0,
+    "hold_ms": 50.0,
+    "release_ms": 60.0,
+    "respect_manual": false,
+    "manual_override_ms": 50.0
+  },
+  "triggerbot": {
+    "enabled": true,
+    "delay_ms": 0.0,
+    "hold_ms": 5.0,
+    "cooldown_ms": 0.0,
+    "max_distance_m": 500.0,
+    "min_hitchance": 0.0,
+    "accuracy_zero": 10.0,
+    "defer_when_user_firing": false
+  },
+  "keys": {
+    "aim": "always",
+    "aim_mode": "always",
+    "triggerbot": "always",
+    "triggerbot_mode": "always",
+    "panic": "end"
+  },
+  "stats": {
+    "dir": "stats"
+  }
+}

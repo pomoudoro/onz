@@ -39,6 +39,7 @@ constexpr const char* kFieldRecoilIndex = "C_CSWeaponBase.m_iRecoilIndex";
 constexpr const char* kFieldRecoilIndexFloat = "C_CSWeaponBase.m_flRecoilIndex";
 constexpr const char* kFieldZoomLevel = "C_CSWeaponBaseGun.m_zoomLevel";
 constexpr const char* kFieldMyWeapons = "CPlayer_WeaponServices.m_hMyWeapons";
+constexpr const char* kFieldVelocity = "C_BaseEntity.m_vecAbsVelocity";
 
 bool is_player_team(uint8_t team) noexcept { return team == 2 || team == 3; }
 
@@ -245,6 +246,15 @@ std::optional<PawnEntity> EntityReader::read_pawn(uintptr_t pawn, uintptr_t cont
         }
     }
 
+    const uint32_t velocity_off = offsets_.field_offset(kFieldVelocity);
+    if (velocity_off != kMissing) {
+        if (const auto vel = reader_.read<Vec3>(pawn + velocity_off); vel && vel->finite() &&
+            std::fabs(vel->x) <= 4000.0f && std::fabs(vel->y) <= 4000.0f && std::fabs(vel->z) <= 4000.0f) {
+            out.velocity = *vel;
+            out.has_velocity = true;
+        }
+    }
+
     const uint32_t view_offset_off = offsets_.field_offset(kFieldViewOffset);
     if (view_offset_off != kMissing) {
         if (const auto vo = reader_.read<Vec3>(pawn + view_offset_off); vo && vo->finite() &&
@@ -353,7 +363,10 @@ bool EntityReader::scan_players(EntitySnapshot& out) const {
         if (local_slot >= 0 && local_slot < 64) {
             p.spotted_by_local = ((p.spotted_mask >> local_slot) & 1ULL) != 0;
         } else {
-            p.spotted_by_local = p.spotted;
+            // Sem o indice do controller local nao da para atribuir o mask ao
+            // jogador local; m_bSpotted e global (qualquer jogador), entao o
+            // fallback seguro e tratar como nao visto.
+            p.spotted_by_local = false;
         }
     }
     return true;

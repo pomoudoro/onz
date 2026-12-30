@@ -61,6 +61,7 @@ Source: "{#MyStageDir}\onz-hub.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MyStageDir}\bin\onz-core.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#MyStageDir}\bin\onz-panel.exe"; DestDir: "{app}\bin"; Flags: ignoreversion
 Source: "{#MyStageDir}\config\default.json"; DestDir: "{app}\config"; Flags: ignoreversion
+Source: "{#MyStageDir}\config\presets\*"; DestDir: "{app}\config\presets"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#MyStageDir}\offsets\builds\27459479\*"; DestDir: "{app}\offsets\builds\27459479"; Flags: ignoreversion
 Source: "{#MyStageDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MyStageDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
@@ -75,7 +76,9 @@ Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,ONZ / CS2}"; 
 
 [UninstallDelete]
 Type: files; Name: "{app}\config\local.json"
+Type: files; Name: "{app}\config\local.json.bak"
 Type: filesandordirs; Name: "{app}\stats"
+Type: dirifempty; Name: "{app}\config\presets"
 Type: dirifempty; Name: "{app}\bin"
 Type: dirifempty; Name: "{app}\offsets\builds\27459479"
 Type: dirifempty; Name: "{app}\offsets\builds"

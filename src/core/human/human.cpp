@@ -45,6 +45,50 @@ WeaponClass weapon_class_from_def_index(int def_index) {
 
 bool weapon_class_is_sniper(WeaponClass c) { return c == WeaponClass::AWP || c == WeaponClass::SSG; }
 
+bool weapon_def_is_firearm(int def_index) {
+    switch (def_index) {
+        case 1:   // Deagle
+        case 2:   // Dual Berettas
+        case 3:   // Five-SeveN
+        case 4:   // Glock-18
+        case 7:   // AK-47
+        case 8:   // AUG
+        case 9:   // AWP
+        case 10:  // FAMAS
+        case 11:  // G3SG1
+        case 13:  // Galil AR
+        case 14:  // M4A1 (legado)
+        case 16:  // M4A4
+        case 17:  // MAC-10
+        case 19:  // P90
+        case 23:  // MP5-SD
+        case 24:  // UMP-45
+        case 25:  // XM1014
+        case 26:  // PP-Bizon
+        case 27:  // MAG-7
+        case 28:  // Negev
+        case 29:  // Sawed-Off
+        case 30:  // Tec-9
+        case 32:  // P2000
+        case 33:  // MP7
+        case 34:  // MP9
+        case 35:  // Nova
+        case 36:  // P250
+        case 38:  // SCAR-20
+        case 39:  // SG 553
+        case 40:  // SSG 08
+        case 60:  // M4A1-S
+        case 61:  // USP-S
+        case 63:  // CZ75-Auto
+        case 64:  // R8 Revolver
+            return true;
+        default:
+            // Facas (42/59/500+), granadas (43-48), C4, taser (31), healthshot
+            // e qualquer def index desconhecido nao disparam triggerbot.
+            return false;
+    }
+}
+
 float zoom_sensitivity_factor(WeaponClass c, int zoom_level) {
     if (zoom_level <= 0) return 1.0f;
     if (c == WeaponClass::AWP) {
@@ -72,6 +116,20 @@ const char* human_phase_name(HumanPhase p) {
         case HumanPhase::Locked: return "locked";
     }
     return "idle";
+}
+
+const char* abort_reason_name(AbortReason r) {
+    switch (r) {
+        case AbortReason::None: return "none";
+        case AbortReason::TargetLost: return "target_lost";
+        case AbortReason::KeyRelease: return "key_release";
+        case AbortReason::FocusLost: return "focus_lost";
+        case AbortReason::Panic: return "panic";
+        case AbortReason::Override: return "override";
+        case AbortReason::Visibility: return "visibility";
+        case AbortReason::SessionEnd: return "session_end";
+    }
+    return "none";
 }
 
 Humanizer::Humanizer(const HumanizerConfig& cfg, uint64_t seed_override) : cfg_(cfg) {
@@ -108,12 +166,26 @@ float Humanizer::next_normal(float mean, float stddev) {
 
 HumanParams Humanizer::active_params() const { return cfg_.params_for(weapon_); }
 
+float Humanizer::correction_alpha(uint64_t now_ms) const {
+    if (cfg_.correction_tau_ms <= 0.0f) {
+        return clampf(cfg_.correction_gain > 0.0f ? cfg_.correction_gain : 0.55f, 0.05f, 0.9f);
+    }
+    float dt = 8.0f;
+    if (have_last_tick_ && now_ms >= last_tick_ms_) {
+        dt = static_cast<float>(now_ms - last_tick_ms_);
+    }
+    dt = clampf(dt, 1.0f, 100.0f);
+    const float tau = std::max(1.0f, cfg_.correction_tau_ms);
+    return clampf(1.0f - std::exp(-dt / tau), 0.02f, 0.95f);
+}
+
 void Humanizer::begin_engagement(uint64_t now_ms, int target_id, const QAngle& desired_true, float fov_deg) {
     params_ = active_params();
     target_id_ = target_id;
     current_ = EngagementRecord{};
     current_.entity_index = target_id;
     current_.weapon_class = static_cast<int>(weapon_);
+    current_.bone = bone_;
     current_.start_ms = now_ms;
     current_.stop_radius_deg = std::max(0.03f, params_.stop_radius_deg);
     current_.jitter_deg = std::max(0.0f, params_.jitter_deg);
@@ -165,11 +237,15 @@ void Humanizer::begin_engagement(uint64_t now_ms, int target_id, const QAngle& d
     last_valid_ms_ = now_ms;
 }
 
-void Humanizer::finalize(uint64_t now_ms, bool aborted) {
+void Humanizer::finalize(uint64_t now_ms, bool aborted, AbortReason reason) {
     if (phase_ == HumanPhase::Idle) return;
     current_.end_ms = now_ms;
     current_.locked = (phase_ == HumanPhase::Locked);
     current_.aborted = aborted;
+    // O motivo registra como o engajamento terminou mesmo quando ja estava
+    // travado (ex.: override humano depois de Locked); aborted indica se
+    // terminou antes de travar.
+    current_.abort_reason = static_cast<uint8_t>(reason);
     if (current_.settled && current_.acquire_ms <= 0.0f) {
         current_.acquire_ms = static_cast<float>(now_ms - current_.start_ms);
     }
@@ -182,8 +258,20 @@ void Humanizer::finalize(uint64_t now_ms, bool aborted) {
 void Humanizer::finish(uint64_t now_ms) {
     if (phase_ != HumanPhase::Idle) {
         // Nao conta como abortado se ja estava travado; senao marca aborted.
-        finalize(now_ms, phase_ != HumanPhase::Idle && !current_.settled);
+        finalize(now_ms, !current_.settled, AbortReason::SessionEnd);
     }
+}
+
+bool Humanizer::abort(uint64_t now_ms, AbortReason reason) {
+    if (phase_ == HumanPhase::Idle) return false;
+    if (reason == AbortReason::Override) {
+        current_.paused_by_override = true;
+        ++current_.override_pauses;
+    } else if (reason == AbortReason::Visibility) {
+        ++current_.visibility_drops;
+    }
+    finalize(now_ms, !current_.settled, reason);
+    return true;
 }
 
 std::vector<EngagementRecord> Humanizer::take_finished() {
@@ -208,7 +296,7 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
             return step;
         }
         const bool was_settled = current_.settled;
-        finalize(now_ms, !was_settled);
+        finalize(now_ms, !was_settled, AbortReason::TargetLost);
         step.just_ended = true;
         step.phase = HumanPhase::Idle;
         return step;
@@ -221,10 +309,12 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
     if (target_entity_index != target_id_) {
         if (phase_ != HumanPhase::Idle) {
             const bool was_settled = current_.settled;
-            finalize(now_ms, !was_settled);
+            finalize(now_ms, !was_settled, AbortReason::TargetLost);
             step.just_ended = true;
         }
         begin_engagement(now_ms, target_entity_index, desired_aim, fov_deg);
+        last_tick_ms_ = now_ms;
+        have_last_tick_ = true;
         step.just_acquired = true;
         step.reacting = true;
         step.miss = current_.miss;
@@ -233,11 +323,6 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
     }
 
     const float stop = std::max(0.03f, params_.stop_radius_deg);
-    // Tracking fino no estado Locked: micro-correcoes continuas contra o
-    // ponto real (sem jitter), abaixo do stop radius.
-    const float deadband = std::max(0.015f, stop * 0.45f);
-    const float gain = clampf(cfg_.correction_gain > 0.0f ? cfg_.correction_gain : 0.55f, 0.05f, 0.9f);
-    const float tremor_sigma = std::max(0.0f, params_.jitter_deg) * 0.04f;
 
     // jitter_scale=1 no inicio do movimento (humano); 0 na correcao/lock
     // para a mira convergir exatamente no ponto desejado (head do alvo).
@@ -252,6 +337,8 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
     switch (phase_) {
         case HumanPhase::Idle:
             begin_engagement(now_ms, target_entity_index, desired_aim, fov_deg);
+            last_tick_ms_ = now_ms;
+            have_last_tick_ = true;
             step.just_acquired = true;
             step.reacting = true;
             step.miss = current_.miss;
@@ -276,6 +363,16 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
             endpoint_.yaw = normalize_yaw(start_angles_.yaw + initial_err_yaw_ * over_mul);
             endpoint_.pitch = clampf(start_angles_.pitch + initial_err_pitch_ * over_mul, -89.0f, 89.0f);
 
+            // Arco lateral: desloca o endpoint na perpendicular do erro inicial.
+            const float arc_pct = std::max(0.0f, cfg_.arc_pct);
+            if (initial_error_deg_ > 1e-4f && arc_pct > 0.0f) {
+                const float arc_deg = initial_error_deg_ * (arc_pct / 100.0f) * next_range(-1.0f, 1.0f);
+                const float uy = initial_err_yaw_ / initial_error_deg_;
+                const float up = initial_err_pitch_ / initial_error_deg_;
+                endpoint_.yaw = normalize_yaw(endpoint_.yaw - up * arc_deg);
+                endpoint_.pitch = clampf(endpoint_.pitch + uy * arc_deg, -89.0f, 89.0f);
+            }
+
             // Trava direto so se ja esta dentro do stop tanto no ponto com
             // jitter quanto no ponto real (sem jitter).
             const QAngle true_goal = goal_for(0.0f);
@@ -297,6 +394,11 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
 
             move_time_ms_ = clampf(params_.move_time_base_ms + params_.move_time_per_deg_ms * initial_error_deg_,
                                    params_.move_time_min_ms, params_.move_time_max_ms);
+            const float dur_jit = clampf(cfg_.duration_jitter_pct, 0.0f, 50.0f) / 100.0f;
+            if (dur_jit > 0.0f) {
+                move_time_ms_ *= next_range(1.0f - dur_jit, 1.0f + dur_jit);
+                move_time_ms_ = clampf(move_time_ms_, 10.0f, 2000.0f);
+            }
             current_.move_time_planned_ms = move_time_ms_;
             current_.move_start_ms = now_ms;
             s_prev_ = 0.0f;
@@ -317,6 +419,7 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
 
             const float err_yaw = angle_delta(endpoint_.yaw, current.yaw);
             const float err_pitch = endpoint_.pitch - current.pitch;
+            const float tremor_sigma = std::max(0.0f, params_.jitter_deg) * 0.04f;
             float dy = err_yaw * frac;
             float dp = err_pitch * frac;
             if (tremor_sigma > 0.0f) {
@@ -360,8 +463,9 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
                 step.phase = phase_;
                 break;
             }
-            float dy = err_yaw * gain;
-            float dp = err_pitch * gain;
+            const float alpha = correction_alpha(now_ms);
+            float dy = err_yaw * alpha;
+            float dp = err_pitch * alpha;
             step.move = true;
             step.dyaw = dy;
             step.dpitch = dp;
@@ -377,28 +481,160 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
             const float dist = std::sqrt(err_yaw * err_yaw + err_pitch * err_pitch);
             current_.final_error_deg = angle_error_deg(current, desired_true);
             current_.final_goal_error_deg = dist;
-            if (dist > stop) {
-                // Saiu da tolerancia: volta a corrigir e ja aplica o passo
-                // neste tick (sem perder um frame).
-                phase_ = HumanPhase::Correcting;
-                step.move = true;
-                step.dyaw = err_yaw * gain;
-                step.dpitch = err_pitch * gain;
-            } else if (dist > deadband) {
-                // Tracking fino: mantem a mira colada no ponto real.
-                step.move = true;
-                step.dyaw = err_yaw * gain;
-                step.dpitch = err_pitch * gain;
+            if (cfg_.lock_stop_only) {
+                // Stop-only: dentro do stop nao envia nada (sem micro-tracking);
+                // so volta a corrigir quando o alvo sai da tolerancia.
+                if (dist > stop) {
+                    phase_ = HumanPhase::Correcting;
+                    const float alpha = correction_alpha(now_ms);
+                    step.move = true;
+                    step.dyaw = err_yaw * alpha;
+                    step.dpitch = err_pitch * alpha;
+                    current_.path_deg += std::sqrt(step.dyaw * step.dyaw + step.dpitch * step.dpitch);
+                }
+            } else {
+                const float deadband = std::max(0.015f, stop * 0.45f);
+                if (dist > stop) {
+                    phase_ = HumanPhase::Correcting;
+                    const float alpha = correction_alpha(now_ms);
+                    step.move = true;
+                    step.dyaw = err_yaw * alpha;
+                    step.dpitch = err_pitch * alpha;
+                    current_.path_deg += std::sqrt(step.dyaw * step.dyaw + step.dpitch * step.dpitch);
+                } else if (dist > deadband) {
+                    const float alpha = correction_alpha(now_ms);
+                    step.move = true;
+                    step.dyaw = err_yaw * alpha;
+                    step.dpitch = err_pitch * alpha;
+                    current_.path_deg += std::sqrt(step.dyaw * step.dyaw + step.dpitch * step.dpitch);
+                }
             }
             break;
         }
     }
 
+    if (phase_ != HumanPhase::Idle) {
+        last_tick_ms_ = now_ms;
+        have_last_tick_ = true;
+    }
     step.phase = phase_;
     step.locked = phase_ == HumanPhase::Locked;
     step.reacting = phase_ == HumanPhase::Reacting;
     step.miss = current_.miss;
     return step;
+}
+
+// ------------------------------------------------------ override detector ---
+
+void HumanOverrideDetector::configure(const HumanizerConfig& cfg) noexcept {
+    enabled_ = cfg.override_enabled;
+    residual_deg_ = clampf(cfg.override_residual_deg, 0.05f, 5.0f);
+    window_ms_ = clampf(cfg.override_window_ms, 10.0f, 500.0f);
+    pause_ms_ = clampf(cfg.override_pause_ms, 50.0f, 2000.0f);
+    have_ = false;
+    until_ms_ = 0;
+    last_ms_ = 0;
+    pending_count_ = 0;
+}
+
+void HumanOverrideDetector::reset() noexcept {
+    have_ = false;
+    ref_ = {};
+    last_ms_ = 0;
+    pending_count_ = 0;
+}
+
+bool HumanOverrideDetector::update(uint64_t now_ms, const QAngle& view_angles, float sent_yaw_deg,
+                                   float sent_pitch_deg, bool assist_active) noexcept {
+    if (!enabled_) {
+        have_ = false;
+        pending_count_ = 0;
+        return false;
+    }
+    if (active(now_ms)) {
+        have_ = false;
+        pending_count_ = 0;
+        return false;
+    }
+    if (!assist_active) {
+        have_ = false;
+        pending_count_ = 0;
+        return false;
+    }
+    if (!have_) {
+        ref_ = view_angles;
+        last_ms_ = now_ms;
+        have_ = true;
+        pending_count_ = 0;
+        return false;
+    }
+
+    const uint64_t dt = now_ms >= last_ms_ ? now_ms - last_ms_ : 0;
+    if (dt > static_cast<uint64_t>(window_ms_)) {
+        // Buraco grande (perda de frame/foco): re-sincroniza sem disparar.
+        ref_ = view_angles;
+        last_ms_ = now_ms;
+        pending_count_ = 0;
+        return false;
+    }
+
+    // Registra o que NOS enviamos desde o ultimo tick. O jogo pode aplicar o
+    // movimento com atraso (1+ frames/ticks), entao a referencia esperada e o
+    // minimo entre ref + prefixos dos envios pendentes. Qualquer sobra alem
+    // do limiar e movimento humano (takeover).
+    const float sent_abs = std::fabs(sent_yaw_deg) + std::fabs(sent_pitch_deg);
+    if (sent_abs > 1e-6f) {
+        if (pending_count_ < kMaxPending) {
+            pending_yaw_[pending_count_] = sent_yaw_deg;
+            pending_pitch_[pending_count_] = sent_pitch_deg;
+            ++pending_count_;
+        } else {
+            // Fila cheia: descarta o mais antigo e re-sincroniza a referencia.
+            for (int i = 1; i < kMaxPending; ++i) {
+                pending_yaw_[i - 1] = pending_yaw_[i];
+                pending_pitch_[i - 1] = pending_pitch_[i];
+            }
+            pending_yaw_[kMaxPending - 1] = sent_yaw_deg;
+            pending_pitch_[kMaxPending - 1] = sent_pitch_deg;
+        }
+    }
+
+    float residual = angular_distance_deg(view_angles, ref_);
+    int applied = 0;
+    {
+        QAngle expected = ref_;
+        for (int i = 0; i < pending_count_; ++i) {
+            expected.yaw = normalize_yaw(expected.yaw + pending_yaw_[i]);
+            expected.pitch = clampf(expected.pitch + pending_pitch_[i], -89.0f, 89.0f);
+            const float d = angular_distance_deg(view_angles, expected);
+            if (d < residual) {
+                residual = d;
+                applied = i + 1;
+            }
+        }
+    }
+
+    if (residual > residual_deg_) {
+        until_ms_ = now_ms + static_cast<uint64_t>(pause_ms_);
+        ++pauses_;
+        ref_ = view_angles;
+        pending_count_ = 0;
+        last_ms_ = now_ms;
+        return true;
+    }
+
+    // Consome os envios que o jogo ja aplicou e re-sincroniza a referencia
+    // (mata erro de calibracao/quantizacao). Os restantes seguem pendentes.
+    if (applied > 0) {
+        for (int i = applied; i < pending_count_; ++i) {
+            pending_yaw_[i - applied] = pending_yaw_[i];
+            pending_pitch_[i - applied] = pending_pitch_[i];
+        }
+        pending_count_ -= applied;
+    }
+    ref_ = view_angles;
+    last_ms_ = now_ms;
+    return false;
 }
 
 }  // namespace onz

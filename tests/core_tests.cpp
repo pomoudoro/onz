@@ -1,0 +1,616 @@
+// Testes do core ONZ (v4): keybinds/panic, humanizer/override, BoneMixer,
+// visibilidade com graca, lead real, config v4/migracao/presets, scope manual.
+#include "core/aim/aim.hpp"
+#include "core/assist/assist.hpp"
+#include "core/config/config.hpp"
+#include "core/entities/entities.hpp"
+#include "core/human/human.hpp"
+#include "core/input/keys.hpp"
+#include "core/offsets/offsets.hpp"
+#include "core/target/target.hpp"
+
+#include <windows.h>
+
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <string>
+#include <vector>
+
+using namespace onz;
+
+namespace {
+
+int g_failures = 0;
+
+void check(bool cond, const std::string& what) {
+    if (!cond) {
+        ++g_failures;
+        std::cerr << "FAIL: " << what << "\n";
+    }
+}
+
+bool approx(float a, float b, float eps = 1e-3f) { return std::fabs(a - b) <= eps; }
+
+class FakeReader final : public IMemoryReader {
+public:
+    std::map<uintptr_t, std::vector<uint8_t>> mem;
+
+    template <typename T>
+    void put(uintptr_t addr, const T& v) {
+        auto& buf = mem[addr];
+        buf.resize(sizeof(T));
+        std::memcpy(buf.data(), &v, sizeof(T));
+    }
+    void put_bytes(uintptr_t addr, const void* data, size_t n) {
+        auto& buf = mem[addr];
+        buf.resize(n);
+        std::memcpy(buf.data(), data, n);
+    }
+
+    bool read_bytes(uintptr_t address, void* out, size_t size) const override {
+        for (const auto& kv : mem) {
+            const uintptr_t base = kv.first;
+            const auto& buf = kv.second;
+            if (address >= base && address + size <= base + buf.size()) {
+                std::memcpy(out, buf.data() + (address - base), size);
+                return true;
+            }
+        }
+        return false;
+    }
+};
+
+class FakeMouse final : public IMouseSink {
+public:
+    int clicks = 0;
+    bool left = false;
+    bool right = false;
+    bool move_relative(int, int) override { return true; }
+    bool button(MouseButton which, bool down) override {
+        bool& st = which == MouseButton::Left ? left : right;
+        if (st == down) return true;
+        st = down;
+        if (down) ++clicks;
+        return true;
+    }
+    bool release_all() override {
+        left = false;
+        right = false;
+        return true;
+    }
+};
+
+// ------------------------------------------------------------------ keys ---
+
+void test_keys() {
+    int vk = 0;
+    bool always = false;
+    std::string err;
+    check(parse_key_name("xbutton2", vk, always, &err) && vk == VK_XBUTTON2 && !always, "xbutton2 parse");
+    check(parse_key_name("end", vk, always, &err) && vk == VK_END, "end parse");
+    check(parse_key_name("f8", vk, always, &err) && vk == VK_F8, "f8 parse");
+    check(parse_key_name("a", vk, always, &err) && vk == 'A' && !always, "a parse");
+    check(parse_key_name("always", vk, always, &err) && always, "always parse");
+    check(!parse_key_name("lbutton", vk, always, &err), "rejeita lbutton");
+    check(!parse_key_name("rbutton", vk, always, &err), "rejeita rbutton");
+    check(!parse_key_name("mouse1", vk, always, &err), "rejeita mouse1");
+    check(!parse_key_name("banana", vk, always, &err), "rejeita tecla desconhecida");
+    check(!parse_key_name("", vk, always, &err), "rejeita vazio");
+
+    KeyMode mode = KeyMode::Hold;
+    check(parse_key_mode("hold", mode) && mode == KeyMode::Hold, "modo hold");
+    check(parse_key_mode("toggle", mode) && mode == KeyMode::Toggle, "modo toggle");
+    check(parse_key_mode("always", mode) && mode == KeyMode::Always, "modo always");
+    check(!parse_key_mode("xpto", mode), "modo invalido");
+
+    KeyBindings b;
+    check(parse_key_bindings("xbutton2", "hold", "xbutton1", "hold", "end", b, err), "bindings defaults");
+    check(b.aim.vk == VK_XBUTTON2 && b.triggerbot.vk == VK_XBUTTON1 && b.panic.vk == VK_END, "bindings vk");
+    check(!parse_key_bindings("lbutton", "hold", "xbutton1", "hold", "end", b, err), "bindings rejeita lbutton");
+    check(!parse_key_bindings("xbutton2", "hold", "xbutton1", "hold", "always", b, err), "panic nao aceita always");
+    check(!parse_key_bindings("xbutton2", "hold", "always", "hold", "end", b, err), "modo hold com tecla always");
+    check(parse_key_bindings("always", "always", "always", "always", "end", b, err), "bindings always");
+    check(b.aim.always && b.triggerbot.always, "bindings always flag");
+    check(!parse_key_bindings("xbutton2", "xpto", "xbutton1", "hold", "end", b, err), "bindings modo invalido");
+
+    KeyBindings gb;
+    gb.aim = {0x58, KeyMode::Hold, false};      // X
+    gb.triggerbot = {0x59, KeyMode::Toggle, false};  // Y
+    gb.panic = {0x5A, KeyMode::Hold, false};    // Z
+    KeyGate gate;
+    KeyFrame f = gate.update(gb, true, false, false);
+    check(f.aim && !f.trigger, "hold aim aberto");
+    f = gate.update(gb, false, false, false);
+    check(!f.aim, "hold aim fechado ao soltar");
+    f = gate.update(gb, false, true, false);
+    check(f.trigger && f.trigger_edge, "toggle trigger liga");
+    f = gate.update(gb, false, false, false);
+    check(f.trigger && !f.trigger_edge, "toggle trigger persiste");
+    f = gate.update(gb, false, true, false);
+    check(!f.trigger, "toggle trigger desliga no 2o aperto");
+    f = gate.update(gb, true, false, false);
+    f = gate.update(gb, true, true, false);
+    check(f.aim && f.trigger, "gates abertos antes do panic");
+    f = gate.update(gb, true, true, true);
+    check(f.panic && f.panic_edge && f.panic_toggled && !f.aim && !f.trigger, "panic fecha gates");
+    f = gate.update(gb, true, true, true);
+    check(f.panic && !f.panic_edge && !f.aim, "panic segura fechado");
+    f = gate.update(gb, true, true, false);
+    check(f.panic && !f.aim && !f.trigger, "panic travado apos soltar tecla");
+    f = gate.update(gb, true, true, true);
+    check(!f.panic && f.aim, "panic desliga no edge seguinte (toggle desarmado)");
+    check(!f.trigger, "toggle do trigger continua zerado apos panic");
+}
+
+// ------------------------------------------------------------------ config -
+
+void test_config(const std::filesystem::path& src) {
+    Config d = make_default_config();
+    check(d.version == 4, "default v4");
+    check(d.aim.target.visible_only && d.aim.target.bone_mix_enabled, "default visivel/mix");
+    check(d.humanizer.override_enabled && d.humanizer.lock_stop_only, "default override/lock_stop_only");
+    check(d.scope.respect_manual && d.scope.manual_override_ms == 1500.0f, "default scope manual");
+    check(d.triggerbot.defer_when_user_firing && !d.triggerbot.enabled, "default triggerbot");
+    check(d.keys.aim == "xbutton2" && d.keys.triggerbot == "xbutton1" && d.keys.panic == "end", "default keys");
+
+    const auto tmp = std::filesystem::temp_directory_path() / "onz-core-tests";
+    std::error_code ec;
+    std::filesystem::create_directories(tmp, ec);
+    const auto cfg_path = tmp / "roundtrip.json";
+    std::string err;
+    check(save_config(cfg_path, d, err), "save_config roundtrip: " + err);
+    Config r;
+    check(load_config(cfg_path, r, err), "load_config roundtrip: " + err);
+    check(r.version == 4 && approx(r.aim.target.visibility_grace_ms, 100.0f) && approx(r.humanizer.correction_tau_ms, 35.0f),
+          "roundtrip campos v4");
+    check(r.keys.aim == "xbutton2" && r.keys.panic == "end", "roundtrip keys");
+    check(r.scope.respect_manual && r.triggerbot.defer_when_user_firing, "roundtrip flags");
+
+    // Migracao v3 -> v4: preserva valores existentes e adiciona defaults novos.
+    const auto v3_path = tmp / "v3.json";
+    {
+        std::ofstream out(v3_path, std::ios::binary | std::ios::trunc);
+        out << R"({"version":3,"aim":{"enabled":true,"fov_deg":6.5,"lead_ms":25.0,"bone":"neck"},
+                    "triggerbot":{"enabled":true,"delay_ms":40.0},"scope":{"mode":"scope","zoom":2}})";
+    }
+    Config v3;
+    check(load_config(v3_path, v3, err), "load_config v3: " + err);
+    check(v3.version == 4, "migracao v3->v4 versao");
+    check(approx(v3.aim.target.fov_deg, 6.5f) && v3.aim.target.bone == kBoneNeck, "migracao preserva aim");
+    check(v3.triggerbot.enabled && approx(v3.triggerbot.delay_ms, 40.0f), "migracao preserva triggerbot");
+    check(v3.scope.mode == ScopeMode::Scope && v3.scope.zoom == 2, "migracao preserva scope");
+    check(v3.keys.aim == "xbutton2" && v3.keys.triggerbot == "xbutton1", "migracao adiciona keys default");
+    check(v3.aim.target.visible_only && v3.humanizer.lock_stop_only, "migracao adiciona campos v4 default");
+
+    // Keys invalidas no config: volta aos defaults em vez de quebrar.
+    const auto bad_path = tmp / "badkeys.json";
+    {
+        std::ofstream out(bad_path, std::ios::binary | std::ios::trunc);
+        out << R"({"version":4,"keys":{"aim":"lbutton","triggerbot":"xbutton1","panic":"end"}})";
+    }
+    Config bad;
+    check(load_config(bad_path, bad, err), "load_config keys invalidas ainda carrega");
+    check(bad.keys.aim == "xbutton2", "keys invalidas voltam ao default");
+
+    // Presets versionados: todos carregam como v4 com os gates esperados.
+    for (const char* name : {"casual", "pro", "streamer", "rage"}) {
+        const auto p = resolve_preset_path(src, src, name);
+        check(!p.empty(), std::string("preset existe: ") + name);
+        Config pc;
+        std::string perr;
+        const bool ok = !p.empty() && load_config(p, pc, perr);
+        check(ok, std::string("preset carrega: ") + name + " " + perr);
+        if (!ok) continue;
+        check(pc.version == 4, std::string("preset v4: ") + name);
+        if (std::string(name) == "casual") {
+            check(!pc.triggerbot.enabled && pc.aim.target.visible_only, "casual seguro");
+        } else if (std::string(name) == "pro") {
+            check(pc.triggerbot.enabled && pc.aim.target.visible_only && pc.triggerbot.defer_when_user_firing,
+                  "pro triggerbot ligado e seguro");
+        } else if (std::string(name) == "streamer") {
+            check(!pc.triggerbot.enabled && pc.humanizer.duration_jitter_pct > d.humanizer.duration_jitter_pct,
+                  "streamer mais natural e triggerbot off");
+        } else if (std::string(name) == "rage") {
+            check(pc.keys.aim == "always" && pc.keys.triggerbot == "always", "rage keys always");
+            check(pc.triggerbot.enabled && !pc.triggerbot.defer_when_user_firing, "rage triggerbot maximo");
+            check(!pc.aim.target.visible_only && approx(pc.rcs.strength, 2.0f) && pc.scope.zoom == 2,
+                  "rage tudo no maximo");
+            KeyBindings kb;
+            std::string kerr;
+            check(parse_key_bindings(pc.keys.aim, pc.keys.aim_mode, pc.keys.triggerbot, pc.keys.triggerbot_mode,
+                                     pc.keys.panic, kb, kerr),
+                  "rage keybinds validas: " + kerr);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- humanizer -
+
+void test_humanizer() {
+    Config d = make_default_config();
+    HumanizerConfig cfg = d.humanizer;
+    Humanizer h(cfg, 42);
+    h.set_weapon(WeaponClass::AK);
+    h.set_bone(kBoneHead);
+    QAngle cur{};
+    const QAngle desired{0.0f, 5.0f, 0.0f};
+    HumanStep step = h.tick(1000, 2, cur, desired, desired, true, 5.0f);
+    check(step.just_acquired && step.reacting, "humanizer engaja");
+    bool settled = false;
+    uint64_t t = 1000;
+    for (int i = 0; i < 400 && !settled; ++i) {
+        t += 4;
+        if (step.move) {
+            cur.yaw = normalize_yaw(cur.yaw + step.dyaw);
+            cur.pitch = clampf(cur.pitch + step.dpitch, -89.0f, 89.0f);
+        }
+        step = h.tick(t, 2, cur, desired, desired, true, 5.0f);
+        if (step.just_settled) settled = true;
+    }
+    check(settled, "humanizer converge e trava");
+    const auto& rec = h.current();
+    check(rec.reaction_ms >= 150.0f && rec.reaction_ms <= 305.0f, "reacao dentro de [min,max]");
+    check(rec.settled && rec.final_error_deg <= 0.35f, "erro final dentro do stop");
+    check(std::fabs(angle_delta(cur.yaw, desired.yaw)) <= 0.11f, "yaw dentro do stop 0.10deg");
+    // Locked stop-only: dentro do stop nao envia nada.
+    step = h.tick(t + 8, 2, cur, desired, desired, true, 5.0f);
+    check(!step.move && step.locked, "Locked stop-only sem micro-tracking");
+    // Abort por override registra motivo e contagem.
+    check(h.abort(t + 16, AbortReason::Override), "abort override retorna true");
+    auto fin = h.take_finished();
+    check(fin.size() == 1, "um engajamento finalizado");
+    if (!fin.empty()) {
+        check(!fin[0].aborted && fin[0].settled &&
+                  fin[0].abort_reason == static_cast<uint8_t>(AbortReason::Override),
+              "abort_reason override apos travado (sem contar como abortado)");
+        check(fin[0].paused_by_override && fin[0].override_pauses == 1, "override contabilizado");
+        check(fin[0].bone == kBoneHead, "osso no registro");
+    }
+    check(h.idle(), "humanizer idle apos abort");
+
+    Humanizer h2(cfg, 99);
+    h2.set_weapon(WeaponClass::AWP);
+    (void)h2.tick(2000, 3, cur, desired, desired, true, 5.0f);
+    check(h2.abort(2080, AbortReason::KeyRelease), "abort key release");
+    fin = h2.take_finished();
+    check(fin.size() == 1 && fin[0].aborted &&
+              fin[0].abort_reason == static_cast<uint8_t>(AbortReason::KeyRelease),
+          "abort_reason key_release");
+    check(!h2.abort(2100, AbortReason::KeyRelease), "abort sem engajamento retorna false");
+}
+
+void test_override_detector() {
+    Config d = make_default_config();
+    HumanOverrideDetector det;
+    det.configure(d.humanizer);
+    QAngle view{};
+    check(!det.update(1000, view, 0.0f, 0.0f, true), "detector inicializa sem disparar");
+    // Enviamos 0.5 grau de yaw; o jogo ainda nao aplicou neste tick.
+    check(!det.update(1016, view, 0.5f, 0.0f, true), "envio pendente nao dispara");
+    // Jogo aplicou nossos 0.5 grau: bate com a fila pendente, sem falso positivo.
+    view.yaw = 0.5f;
+    check(!det.update(1032, view, 0.0f, 0.0f, true), "movimento proprio nao dispara override");
+    // Movimento humano de 3 graus sem envio nosso: dispara takeover.
+    view.yaw = 3.5f;
+    check(det.update(1048, view, 0.0f, 0.0f, true), "takeover humano detectado");
+    check(det.active(1048) && det.pauses() == 1, "pausa ativa e contada");
+    check(!det.update(1064, view, 0.0f, 0.0f, true), "durante pausa nao dispara de novo");
+    check(det.active(1300), "pausa ainda ativa em 252ms");
+    check(!det.active(1400), "pausa expira em 300ms");
+    check(!det.update(1400, view, 0.0f, 0.0f, true), "resync apos pausa nao dispara");
+    // Sem assistencia ativa (tecla solta) zera a referencia.
+    view.yaw = 30.0f;
+    check(!det.update(1416, view, 0.0f, 0.0f, false), "assist off reseta");
+    check(!det.update(1432, view, 0.0f, 0.0f, true), "re-sync apos assist off");
+}
+
+// -------------------------------------------------------- bones / mixer ----
+
+void test_bones_and_mixer() {
+    check(kBoneChest == 23 && skel::kChest == 23, "kBoneChest corrigido para 23");
+    check(kBoneSpine2 == 4 && skel::kSpine2 == 4, "kBoneSpine2 = 4");
+    check(kBoneHead == 7 && kBoneNeck == 6, "head/neck");
+    BoneWeights w = BoneMixer::weights_for(WeaponClass::AK, false, 0.0f);
+    check(approx(w.head, 65.0f) && approx(w.neck, 15.0f) && approx(w.chest, 20.0f), "pesos AK");
+    w = BoneMixer::weights_for(WeaponClass::M4, false, 0.0f);
+    check(approx(w.head, 65.0f) && approx(w.neck, 15.0f) && approx(w.chest, 20.0f), "pesos M4");
+    w = BoneMixer::weights_for(WeaponClass::AWP, false, 0.0f);
+    check(approx(w.head, 80.0f) && approx(w.neck, 10.0f) && approx(w.chest, 10.0f), "pesos AWP");
+    w = BoneMixer::weights_for(WeaponClass::SSG, false, 0.0f);
+    check(approx(w.head, 80.0f) && approx(w.neck, 10.0f) && approx(w.chest, 10.0f), "pesos SSG");
+    w = BoneMixer::weights_for(WeaponClass::Pistol, false, 0.0f);
+    check(approx(w.head, 35.0f) && approx(w.neck, 20.0f) && approx(w.chest, 45.0f), "pesos Pistol");
+    w = BoneMixer::weights_for(WeaponClass::Deagle, false, 0.0f);
+    check(approx(w.head, 55.0f) && approx(w.neck, 15.0f) && approx(w.chest, 30.0f), "pesos Deagle");
+    w = BoneMixer::weights_for(WeaponClass::Other, false, 0.0f);
+    check(approx(w.head, 30.0f) && approx(w.neck, 25.0f) && approx(w.chest, 45.0f), "pesos Other/SMG");
+    w = BoneMixer::weights_for(WeaponClass::AK, true, 40.0f);
+    check(approx(w.head, 75.0f) && approx(w.neck, 15.0f) && approx(w.chest, 10.0f), "vies longe");
+    w = BoneMixer::weights_for(WeaponClass::AK, true, 10.0f);
+    check(approx(w.head, 32.5f) && approx(w.neck, 15.0f) && approx(w.chest, 52.5f), "vies perto");
+
+    check(BoneMixer::pick(WeaponClass::AK, 0.0f, false, 0.0f, 0.5f, -1) == kBoneHead, "pick head");
+    check(BoneMixer::pick(WeaponClass::AK, 0.0f, false, 0.70f, 0.5f, -1) == kBoneNeck, "pick neck");
+    check(BoneMixer::pick(WeaponClass::AK, 0.0f, false, 0.90f, 0.5f, -1) == kBoneChest, "pick chest");
+    // Trava de repeticao: se cair no mesmo osso do engajamento anterior, sorteia entre os outros.
+    check(BoneMixer::pick(WeaponClass::AK, 0.0f, false, 0.0f, 0.0f, kBoneHead) == kBoneNeck,
+          "pick evita repetir head");
+    int chain[4]{};
+    BoneMixer::fallback_chain(kBoneChest, chain);
+    const bool has_spine = chain[0] == kBoneChest && (chain[1] == kBoneSpine2 || chain[2] == kBoneSpine2);
+    check(has_spine, "fallback chest inclui spine2");
+    BoneMixer::fallback_chain(kBoneHead, chain);
+    check(chain[0] == kBoneHead && chain[1] == kBoneNeck && chain[2] == kBoneChest, "fallback head");
+    check(BoneMixer::bone_slot(kBoneHead) == 0 && BoneMixer::bone_slot(kBoneNeck) == 1 &&
+              BoneMixer::bone_slot(kBoneChest) == 2 && BoneMixer::bone_slot(kBoneSpine2) == -1,
+          "bone_slot");
+
+    check(weapon_def_is_firearm(7) && weapon_def_is_firearm(9) && weapon_def_is_firearm(40) &&
+              weapon_def_is_firearm(1) && weapon_def_is_firearm(16),
+          "firearm verdadeiro");
+    check(!weapon_def_is_firearm(42) && !weapon_def_is_firearm(43) && !weapon_def_is_firearm(31) &&
+              !weapon_def_is_firearm(0) && !weapon_def_is_firearm(500),
+          "faca/granada/taser/c4 nao sao firearm");
+    check(approx(zoom_sensitivity_factor(WeaponClass::AWP, 1), 2.25f) &&
+              approx(zoom_sensitivity_factor(WeaponClass::AWP, 2), 9.0f) &&
+              approx(zoom_sensitivity_factor(WeaponClass::SSG, 2), 6.0f) &&
+              approx(zoom_sensitivity_factor(WeaponClass::AK, 2), 1.0f),
+          "fator de zoom");
+}
+
+// ------------------------------------------------- target / lead / selector -
+
+void test_target_selector(const std::filesystem::path& src) {
+    Offsets off;
+    std::string err;
+    const auto build_dir = src / "offsets" / "builds" / "27459479";
+    check(load_offsets(build_dir, 27459479, off, err), "carrega offsets: " + err);
+    check(off.has_field("C_BaseEntity.m_vecAbsVelocity"), "offsets tem m_vecAbsVelocity");
+
+    const uintptr_t kLocalPawn = 0x100000;
+    const uintptr_t kEnemyPawn = 0x200000;
+    const uintptr_t kEnemyScene = 0x300000;
+    const uintptr_t kBones = 0x400000;
+
+    FakeReader reader;
+    // Esqueleto do inimigo: 29 ossos de 32 bytes (x,y,z no inicio).
+    std::vector<uint8_t> bone_data(29 * 32, 0);
+    auto set_bone = [&](int idx, Vec3 p) {
+        std::memcpy(&bone_data[static_cast<size_t>(idx) * 32], &p, sizeof(Vec3));
+    };
+    set_bone(skel::kHead, {500, 0, 64});
+    set_bone(skel::kNeck, {500, 0, 56});
+    set_bone(skel::kChest, {500, 0, 45});
+    set_bone(skel::kSpine2, {500, 0, 35});
+    reader.put_bytes(kBones, bone_data.data(), bone_data.size());
+    reader.put<uintptr_t>(kEnemyScene + off.field_offset("CSkeletonInstance.m_boneArray"), kBones);
+
+    PawnEntity local;
+    local.entity_index = 1;
+    local.pawn = kLocalPawn;
+    local.is_local = true;
+    local.alive = true;
+    local.health = 100;
+    local.team = kTeamT;
+    local.origin = {0, 0, 0};
+    local.has_origin = true;
+    local.eye = {0, 0, 64};
+    local.has_eye = true;
+
+    PawnEntity enemy;
+    enemy.entity_index = 2;
+    enemy.pawn = kEnemyPawn;
+    enemy.scene = kEnemyScene;
+    enemy.alive = true;
+    enemy.health = 100;
+    enemy.team = kTeamCT;
+    enemy.origin = {500, 0, 0};
+    enemy.has_origin = true;
+    enemy.eye = {500, 0, 64};
+    enemy.has_eye = true;
+    enemy.name = "bot";
+    enemy.spotted_by_local = false;
+
+    EntitySnapshot snap;
+    snap.local_controller = 0x500000;
+    snap.local_pawn = kLocalPawn;
+    snap.local_controller_index = 1;
+    snap.players = {local, enemy};
+
+    EntityReader entities(reader, off, 0x600000);
+    TargetSelector selector(1234);
+    const QAngle look = angles_to_point(local.eye, Vec3{500, 0, 64});
+    const std::array<float, 16> matrix{};
+    TargetConfig cfg;
+    cfg.fov_deg = 10.0f;
+    cfg.bone = kBoneHead;
+    cfg.bone_mix_enabled = false;
+    cfg.visible_only = true;
+    cfg.visibility_grace_ms = 100.0f;
+
+    // Nao visto pelo jogador local: negado.
+    TargetView v = selector.select(snap, entities, look, matrix, 1920, 1080, cfg, WeaponClass::AK, 1000);
+    check(!v.valid && v.unseen_skipped == 1, "anti-parede nega alvo nao visto");
+
+    // Visto: valido, cabeca real.
+    snap.players[1].spotted_by_local = true;
+    v = selector.select(snap, entities, look, matrix, 1920, 1080, cfg, WeaponClass::AK, 1000);
+    check(v.valid && v.target.entity_index == 2 && v.target.bone == kBoneHead && v.target.used_bone,
+          "alvo visto selecionado na cabeca");
+    check(approx(v.target.aim_point.z, 64.0f, 0.5f), "aim point na cabeca (64)");
+
+    // Sai de vista dentro da janela de graca: mantem travado.
+    snap.players[1].spotted_by_local = false;
+    v = selector.select(snap, entities, look, matrix, 1920, 1080, cfg, WeaponClass::AK, 1050);
+    check(v.valid && v.grace && !v.target.visible, "graca mantem alvo travado");
+    // Passou a graca: cai e sinaliza dropped_unseen.
+    v = selector.select(snap, entities, look, matrix, 1920, 1080, cfg, WeaponClass::AK, 1150);
+    check(!v.valid && v.dropped_unseen, "queda apos graca");
+    check(!selector.has_lock(), "lock limpo apos queda");
+
+    // Volta a ser visto: re-engaja.
+    snap.players[1].spotted_by_local = true;
+    v = selector.select(snap, entities, look, matrix, 1920, 1080, cfg, WeaponClass::AK, 1200);
+    check(v.valid && v.target.entity_index == 2, "re-engaja quando volta a vista");
+
+    // Osso peito usa kBoneChest=23 (nao spine2=4).
+    cfg.bone = kBoneChest;
+    selector.reset();
+    v = selector.select(snap, entities, look, matrix, 1920, 1080, cfg, WeaponClass::AK, 1300);
+    check(v.valid && v.target.bone == kBoneChest && approx(v.target.aim_point.z, 45.0f, 0.5f),
+          "peito = osso 23 (z=45)");
+    cfg.bone = kBoneHead;
+
+    // Distancia maxima.
+    selector.reset();
+    cfg.max_distance_m = 5.0f;
+    v = selector.select(snap, entities, look, matrix, 1920, 1080, cfg, WeaponClass::AK, 1400);
+    check(!v.valid && v.far_skipped == 1, "max_distance_m filtra");
+    cfg.max_distance_m = 0.0f;
+
+    // Mix de ossos: escolhe no inicio e mantem o mesmo osso no engajamento.
+    selector.reset();
+    cfg.bone_mix_enabled = true;
+    v = selector.select(snap, entities, look, matrix, 1920, 1080, cfg, WeaponClass::AK, 1500);
+    check(v.valid, "mix seleciona alvo");
+    const int picked = v.target.bone;
+    check(picked == kBoneHead || picked == kBoneNeck || picked == kBoneChest, "mix sorteia osso valido");
+    TargetView v2 = selector.select(snap, entities, look, matrix, 1920, 1080, cfg, WeaponClass::AK, 1516);
+    check(v2.valid && v2.target.bone == picked, "osso fixo durante o engajamento");
+    TargetSelector selector2(99);
+    bool saw_other = false;
+    for (uint64_t t = 1000; t < 4000 && !saw_other; t += 16) {
+        selector2.reset();
+        TargetView x = selector2.select(snap, entities, look, matrix, 1920, 1080, cfg, WeaponClass::AK, t);
+        if (x.valid && x.target.bone != picked) saw_other = true;
+    }
+    check(saw_other, "mix varia ossos entre engajamentos");
+
+    // Lead real por velocidade: 100 u/s * 20ms = 2 unidades.
+    TargetLead lead;
+    const Vec3 aim{0, 0, 0};
+    Vec3 p = lead.predict_point(2, aim, Vec3{100, 0, 0}, true, 2000, 20.0f);
+    check(approx(p.x, 2.0f, 1e-3f), "lead 100u/s * 20ms = 2u");
+    TargetLead lead_off;
+    p = lead_off.predict_point(2, aim, Vec3{100, 0, 0}, true, 2000, 0.0f);
+    check(approx(p.x, 0.0f, 1e-4f), "lead 0 nao desloca");
+    TargetLead lead_still;
+    p = lead_still.predict_point(2, aim, Vec3{500, 0, 0}, false, 2000, 20.0f);
+    check(approx(p.x, 0.0f, 1e-4f), "sem velocidade nao desloca");
+    TargetLead lead_clamp;
+    p = lead_clamp.predict_point(2, aim, Vec3{5000, 0, 0}, true, 2000, 100.0f);
+    check(approx(p.x, 120.0f, 1e-2f), "lead clampa velocidade em 1200u/s");
+}
+
+// ----------------------------------------------------------- scope / rcs ----
+
+void test_scope_and_rcs() {
+    ScopeSettings sc;
+    sc.mode = ScopeMode::Auto;
+    sc.zoom = 1;
+    sc.toggle_cooldown_ms = 300.0f;
+    sc.hold_ms = 50.0f;
+    sc.release_ms = 250.0f;
+    sc.respect_manual = true;
+    sc.manual_override_ms = 1500.0f;
+
+    WeaponState ws;
+    ws.valid = true;
+    ws.def_index = 9;
+    ws.is_scoped = false;
+    ws.zoom_level = 0;
+
+    FakeMouse mouse;
+    ScopeController scope;
+
+    // Sem assistencia armada (tecla fechada): nao clica.
+    ScopeStep s = scope.tick(1000, WeaponClass::AWP, ws, true, sc, mouse, true, false);
+    check(s.armed && !s.clicked && mouse.clicks == 0, "scope sem gate nao clica");
+
+    // Armado: clica para abrir luneta zoom 1.
+    s = scope.tick(1016, WeaponClass::AWP, ws, true, sc, mouse, true, true);
+    check(s.clicked && s.desired_zoom == 1 && mouse.right, "scope clica para zoom 1");
+    // Hold de 50ms: solta o botao direito.
+    s = scope.tick(1070, WeaponClass::AWP, ws, true, sc, mouse, true, true);
+    check(s.released && !mouse.right, "scope solta botao apos hold");
+    // Jogo aplica zoom 1 no release: pendente confirmado.
+    ws.is_scoped = true;
+    ws.zoom_level = 1;
+    s = scope.tick(1320, WeaponClass::AWP, ws, true, sc, mouse, true, true);
+    check(s.allowed && !s.clicked, "scope confirmado zoom 1 allowed");
+
+    // Usuario muda zoom manualmente (1 -> 0): respeita por manual_override_ms.
+    ws.is_scoped = false;
+    ws.zoom_level = 0;
+    s = scope.tick(1400, WeaponClass::AWP, ws, true, sc, mouse, true, true);
+    check(s.manual_override_started && s.manual_override && s.allowed, "override manual detectado");
+    check(!s.clicked && s.desired_zoom == 0, "nao briga com zoom manual");
+    s = scope.tick(1800, WeaponClass::AWP, ws, true, sc, mouse, true, true);
+    check(s.manual_override && !s.clicked, "segura override manual");
+
+    // Depois do manual_override_ms volta a autoscope quando ha alvo armado.
+    s = scope.tick(2950, WeaponClass::AWP, ws, true, sc, mouse, true, true);
+    check(s.clicked && s.desired_zoom == 1, "retoma autoscope apos override manual");
+
+    // Modo Scope nunca clica e so libera com luneta aberta.
+    sc.mode = ScopeMode::Scope;
+    scope.reset();
+    FakeMouse mouse2;
+    ws.is_scoped = false;
+    ws.zoom_level = 0;
+    s = scope.tick(3000, WeaponClass::AWP, ws, true, sc, mouse2, true, true);
+    check(!s.clicked && mouse2.clicks == 0 && !s.allowed, "modo scope nao clica e nao libera fechado");
+    ws.is_scoped = true;
+    ws.zoom_level = 1;
+    s = scope.tick(3016, WeaponClass::AWP, ws, true, sc, mouse2, true, true);
+    check(!s.clicked && s.allowed, "modo scope libera com luneta aberta");
+
+    // RCS: ancoragem, compensacao de delta de punch e cauda.
+    RcsSettings rc;
+    rc.enabled = true;
+    rc.strength = 1.0f;
+    rc.max_step_deg = 15.0f;
+    rc.tail_ms = 400.0f;
+    RcsController rcs;
+    const std::optional<QAngle> p0 = QAngle{0.0f, 0.0f, 0.0f};
+    RcsStep r = rcs.update(1000, WeaponClass::AK, 0, p0, true, rc);
+    check(!r.active && !r.compensating, "rcs ancora punch inicial sem compensar");
+    const std::optional<QAngle> p1 = QAngle{1.0f, 0.0f, 0.0f};
+    r = rcs.update(1016, WeaponClass::AK, 1, p1, true, rc);
+    check(r.active && r.compensating && approx(r.dpitch, -1.0f, 1e-4f) && approx(r.dyaw, 0.0f, 1e-4f),
+          "rcs compensa delta de punch");
+    // Sem tiro novo apos tail_ms: encerra.
+    r = rcs.update(1500, WeaponClass::AK, 0, p1, true, rc);
+    check(!r.active && r.just_ended, "rcs encerra apos tail");
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    const std::filesystem::path src = ONZ_SOURCE_DIR;
+    const char* only = argc > 1 ? argv[1] : nullptr;
+    auto run = [&](const char* name, auto&& fn) {
+        if (only && std::string(only) != name) return;
+        std::cerr << "[run] " << name << "\n";
+        fn();
+    };
+    run("keys", test_keys);
+    run("config", [&] { test_config(src); });
+    run("humanizer", test_humanizer);
+    run("override", test_override_detector);
+    run("bones", test_bones_and_mixer);
+    run("target", [&] { test_target_selector(src); });
+    run("scope", test_scope_and_rcs);
+    if (g_failures == 0) {
+        std::cout << "ONZ core tests: PASS\n";
+        return 0;
+    }
+    std::cerr << "ONZ core tests: " << g_failures << " falha(s)\n";
+    return 1;
+}

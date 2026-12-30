@@ -23,6 +23,16 @@ struct SessionCounters {
     float fov_min = 0.0f;
     float fov_max = 0.0f;
     bool have_fov = false;
+    uint64_t bone_ticks[3] = {};  // head, neck, chest (osso efetivamente mirado)
+
+    // Keybinds / safety (v4)
+    uint64_t key_release_aborts = 0;
+    uint64_t focus_aborts = 0;
+    uint64_t panic_events = 0;
+    uint64_t override_pauses = 0;
+    uint64_t visibility_denials = 0;
+    uint64_t visibility_grace_ticks = 0;
+    uint64_t visibility_drops = 0;
 
     // RCS (punch / m_vecCsViewPunchAngle)
     uint64_t rcs_ticks = 0;
@@ -34,6 +44,7 @@ struct SessionCounters {
     uint64_t scope_ticks = 0;
     uint64_t scope_clicks = 0;
     uint64_t scope_releases = 0;
+    uint64_t scope_manual_overrides = 0;
 
     // Triggerbot (m_iIDEntIndex)
     uint64_t trigger_ticks = 0;
@@ -44,6 +55,8 @@ struct SessionCounters {
     uint64_t trigger_denied_hitchance = 0;
     uint64_t trigger_denied_scope = 0;
     uint64_t trigger_denied_cooldown = 0;
+    uint64_t trigger_denied_weapon = 0;
+    uint64_t trigger_denied_user = 0;
 };
 
 struct SessionReport {
@@ -65,6 +78,17 @@ struct SessionReport {
     float rcs_strength = 0.0f;
     std::string scope_mode = "noscope";
     bool triggerbot_enabled = false;
+    // v4: keybinds e gates ativos
+    std::string key_aim = "always";
+    std::string key_aim_mode = "always";
+    std::string key_triggerbot = "always";
+    std::string key_triggerbot_mode = "always";
+    std::string key_panic = "end";
+    bool visible_only = true;
+    bool bone_mix = true;
+    bool lock_stop_only = true;
+    bool override_enabled = true;
+    bool respect_manual = true;
     SessionCounters counters;
     std::vector<EngagementRecord> engagements;
 };

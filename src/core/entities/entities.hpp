@@ -134,6 +134,8 @@ struct PawnEntity {
     int ident_index = -1;  // m_iIDEntIndex (handle/indice sob a mira do pawn)
     Vec3 origin{};
     bool has_origin = false;
+    Vec3 velocity{};  // C_BaseEntity.m_vecAbsVelocity (unidades/s)
+    bool has_velocity = false;
     Vec3 view_offset{0.0f, 0.0f, 64.0f};
     Vec3 eye{};
     bool has_eye = false;

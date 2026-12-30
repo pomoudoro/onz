@@ -9,17 +9,19 @@ use std::fs::{self, File, OpenOptions};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent, Wry};
 use tauri_plugin_updater::UpdaterExt;
-use windows_sys::Win32::Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE};
+use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, INVALID_HANDLE_VALUE};
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
-use windows_sys::Win32::System::Threading::{CreateEventW, SetEvent};
+use windows_sys::Win32::System::Threading::{CreateEventW, CreateMutexW, SetEvent};
+use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TARGET_BUILD: u32 = 27_459_479;
@@ -67,9 +69,85 @@ struct HubState {
     panel_running: bool,
     panel_pid: Option<u32>,
     config: Option<ConfigSummary>,
+    config_source: String,
+    last_session: Option<SessionSummary>,
     log_dir: String,
     target_build: u32,
     updater_configured: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct SessionSummary {
+    mode: String,
+    weapon: String,
+    started_at: String,
+    ended_at: String,
+    duration_s: f64,
+    ticks: u64,
+    sends: u64,
+    engagements: u64,
+    settled: u64,
+    aborted: u64,
+    misses: u64,
+    on_target_rate: f64,
+    reaction_ms_mean: f64,
+    acquire_ms_median: f64,
+    final_error_deg_mean: f64,
+    rcs_events: u64,
+    scope_clicks: u64,
+    trigger_fires: u64,
+    trigger_enabled: bool,
+    calibrated: bool,
+    key_release_aborts: u64,
+    focus_aborts: u64,
+    panic_events: u64,
+    override_pauses: u64,
+    visibility_denials: u64,
+    visibility_grace_ticks: u64,
+    visibility_drops: u64,
+    bone_head: u64,
+    bone_neck: u64,
+    bone_chest: u64,
+    scope_manual_overrides: u64,
+    trigger_denied_weapon: u64,
+    trigger_denied_user: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct PresetView {
+    name: String,
+    label: String,
+    description: String,
+    config: serde_json::Value,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct ConfigView {
+    path: String,
+    source: String,
+    config: serde_json::Value,
+    default_config: serde_json::Value,
+    presets: Vec<PresetView>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct Diagnostics {
+    core_log_tail: String,
+    panel_log_tail: String,
+    session: Option<SessionSummary>,
+    stats_path: String,
+    log_dir: String,
+}
+
+#[derive(Default)]
+struct TrayState {
+    items: Option<TrayItems>,
+    last_attached: Option<bool>,
+}
+
+struct TrayItems {
+    attach: MenuItem<Wry>,
+    detach: MenuItem<Wry>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -274,15 +352,13 @@ fn read_build_info(root: &Path) -> Option<BuildInfo> {
     best.map(|(_, info)| info)
 }
 
-fn read_config_summary(path: &Path) -> Option<ConfigSummary> {
-    let text = fs::read_to_string(path).ok()?;
-    let j: serde_json::Value = serde_json::from_str(&text).ok()?;
+fn config_summary_from_value(j: &serde_json::Value, path: &str) -> ConfigSummary {
     let aim = j.get("aim");
     let rcs = j.get("rcs");
     let scope = j.get("scope");
     let trigger = j.get("triggerbot");
     let mouse = j.get("mouse");
-    Some(ConfigSummary {
+    ConfigSummary {
         version: j.get("version").and_then(|v| v.as_i64()).unwrap_or(1),
         aim_enabled: aim.and_then(|a| a.get("enabled")).and_then(|v| v.as_bool()).unwrap_or(true),
         fov_deg: aim.and_then(|a| a.get("fov_deg")).and_then(|v| v.as_f64()).unwrap_or(8.0),
@@ -297,8 +373,418 @@ fn read_config_summary(path: &Path) -> Option<ConfigSummary> {
             .and_then(|v| v.as_bool())
             .unwrap_or(false),
         calibrated: mouse.and_then(|m| m.get("calibrated")).and_then(|v| v.as_bool()).unwrap_or(false),
-        path: path.to_string_lossy().to_string(),
+        path: path.to_string(),
+    }
+}
+
+fn read_config_summary(layout: &Layout) -> Option<ConfigSummary> {
+    let view = read_config_view(layout).ok()?;
+    Some(config_summary_from_value(&view.config, &view.path))
+}
+
+fn json_at<'a>(v: &'a serde_json::Value, path: &[&str]) -> Option<&'a serde_json::Value> {
+    let mut cur = v;
+    for key in path {
+        cur = cur.get(*key)?;
+    }
+    Some(cur)
+}
+
+fn jf(v: &serde_json::Value, path: &[&str]) -> f64 {
+    json_at(v, path).and_then(|x| x.as_f64()).unwrap_or(0.0)
+}
+
+fn ju(v: &serde_json::Value, path: &[&str]) -> u64 {
+    json_at(v, path).and_then(|x| x.as_u64()).unwrap_or(0)
+}
+
+fn js(v: &serde_json::Value, path: &[&str]) -> String {
+    json_at(v, path).and_then(|x| x.as_str()).unwrap_or("").to_string()
+}
+
+fn jb(v: &serde_json::Value, path: &[&str]) -> bool {
+    json_at(v, path).and_then(|x| x.as_bool()).unwrap_or(false)
+}
+
+fn read_session_summary(root: &Path) -> Option<SessionSummary> {
+    let text = fs::read_to_string(root.join("stats").join("last-session.json")).ok()?;
+    let j: serde_json::Value = serde_json::from_str(&text).ok()?;
+    Some(SessionSummary {
+        mode: js(&j, &["mode"]),
+        weapon: js(&j, &["weapon_final"]),
+        started_at: js(&j, &["started_at"]),
+        ended_at: js(&j, &["ended_at"]),
+        duration_s: jf(&j, &["duration_s"]),
+        ticks: ju(&j, &["counters", "ticks"]),
+        sends: ju(&j, &["counters", "sends"]),
+        engagements: ju(&j, &["totals", "engagements"]),
+        settled: ju(&j, &["totals", "settled"]),
+        aborted: ju(&j, &["totals", "aborted"]),
+        misses: ju(&j, &["totals", "misses"]),
+        on_target_rate: jf(&j, &["totals", "on_target_rate"]),
+        reaction_ms_mean: jf(&j, &["totals", "reaction_ms", "mean"]),
+        acquire_ms_median: jf(&j, &["totals", "acquire_ms", "median"]),
+        final_error_deg_mean: jf(&j, &["totals", "final_error_deg", "mean"]),
+        rcs_events: ju(&j, &["assist", "rcs", "events"]),
+        scope_clicks: ju(&j, &["assist", "scope", "clicks"]),
+        trigger_fires: ju(&j, &["assist", "triggerbot", "fires"]),
+        trigger_enabled: jb(&j, &["assist", "triggerbot", "enabled"]),
+        calibrated: jb(&j, &["mouse", "calibrated"]),
+        key_release_aborts: ju(&j, &["counters", "safety", "key_release_aborts"]),
+        focus_aborts: ju(&j, &["counters", "safety", "focus_aborts"]),
+        panic_events: ju(&j, &["counters", "safety", "panic_events"]),
+        override_pauses: ju(&j, &["counters", "safety", "override_pauses"]),
+        visibility_denials: ju(&j, &["counters", "safety", "visibility_denials"]),
+        visibility_grace_ticks: ju(&j, &["counters", "safety", "visibility_grace_ticks"]),
+        visibility_drops: ju(&j, &["counters", "safety", "visibility_drops"]),
+        bone_head: ju(&j, &["counters", "bone_ticks", "head"]),
+        bone_neck: ju(&j, &["counters", "bone_ticks", "neck"]),
+        bone_chest: ju(&j, &["counters", "bone_ticks", "chest"]),
+        scope_manual_overrides: ju(&j, &["assist", "scope", "manual_overrides"]),
+        trigger_denied_weapon: ju(&j, &["assist", "triggerbot", "denied_weapon"]),
+        trigger_denied_user: ju(&j, &["assist", "triggerbot", "denied_user"]),
     })
+}
+
+fn normalize_key_text(s: &str) -> String {
+    s.chars()
+        .filter(|c| !matches!(c, ' ' | '\t' | '-' | '_'))
+        .flat_map(|c| c.to_lowercase())
+        .collect()
+}
+
+fn key_name_ok(name: &str, allow_always: bool) -> Result<(), String> {
+    const RESERVED: &[&str] = &[
+        "lbutton", "rbutton", "left", "right", "mouse1", "mouse2", "leftbutton", "rightbutton",
+        "vk_lbutton", "vk_rbutton",
+    ];
+    const NAMED: &[&str] = &[
+        "xbutton1", "x1", "mouse4", "xbutton2", "x2", "mouse5", "mbutton", "middle", "end", "home",
+        "insert", "delete", "del", "pgup", "pageup", "pgdn", "pagedown", "pause", "scroll",
+        "scrolllock", "capslock", "numlock", "tab", "space", "enter", "return", "esc", "escape",
+        "backspace", "up", "down", "up_arrow", "down_arrow", "left_arrow", "right_arrow", "shift",
+        "lshift", "rshift", "ctrl", "control", "lctrl", "rctrl", "alt", "lalt", "ralt", "f1", "f2",
+        "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12", "f13", "f14", "f15", "f16",
+        "tilde", "grave",
+    ];
+    let v = normalize_key_text(name);
+    if v.is_empty() {
+        return Err("tecla vazia".into());
+    }
+    if RESERVED.contains(&v.as_str()) {
+        return Err(format!("tecla reservada (botao esquerdo/direito do mouse): {name}"));
+    }
+    if matches!(v.as_str(), "always" | "sempre" | "none" | "off") {
+        return if allow_always {
+            Ok(())
+        } else {
+            Err(format!("'always' não é permitido aqui: {name}"))
+        };
+    }
+    if NAMED.contains(&v.as_str()) {
+        return Ok(());
+    }
+    if v.chars().count() == 1 {
+        let c = v.chars().next().unwrap_or('?');
+        if c.is_ascii_alphanumeric() || c == '`' {
+            return Ok(());
+        }
+    }
+    Err(format!("tecla desconhecida: {name}"))
+}
+
+fn key_target_is_always(name: &str) -> bool {
+    matches!(normalize_key_text(name).as_str(), "always" | "sempre" | "none" | "off")
+}
+
+fn key_mode_ok(mode: &str) -> bool {
+    matches!(
+        normalize_key_text(mode).as_str(),
+        "hold" | "segurar" | "segura" | "toggle" | "alternar" | "always" | "sempre" | "on" | "sempre_on"
+    )
+}
+
+fn key_mode_is_always(mode: &str) -> bool {
+    matches!(normalize_key_text(mode).as_str(), "always" | "sempre" | "on" | "sempre_on")
+}
+
+fn validate_key_bindings(keys: &serde_json::Map<String, serde_json::Value>) -> Result<(), String> {
+    let get = |key: &str| -> Result<String, String> {
+        keys.get(key)
+            .and_then(|v| v.as_str())
+            .map(|s| s.to_string())
+            .ok_or_else(|| format!("config inválido: keys.{key} precisa ser texto"))
+    };
+    for (key_field, mode_field) in [("aim", "aim_mode"), ("triggerbot", "triggerbot_mode")] {
+        let key_name = get(key_field)?;
+        let mode_name = get(mode_field)?;
+        key_name_ok(&key_name, true).map_err(|e| format!("config inválido: keys.{key_field}: {e}"))?;
+        if !key_mode_ok(&mode_name) {
+            return Err(format!("config inválido: keys.{mode_field} inválido: {mode_name}"));
+        }
+        if key_target_is_always(&key_name) && !key_mode_is_always(&mode_name) {
+            return Err(format!("config inválido: keys.{key_field}: tecla 'always' exige modo always"));
+        }
+    }
+    let panic = get("panic")?;
+    key_name_ok(&panic, false).map_err(|e| format!("config inválido: keys.panic: {e}"))?;
+    Ok(())
+}
+
+fn validate_config(config: &serde_json::Value) -> Result<(), String> {
+    let obj = config.as_object().ok_or_else(|| "config inválido: raiz precisa ser objeto".to_string())?;
+    if obj.get("version").and_then(|v| v.as_i64()) != Some(4) {
+        return Err("config inválido: version precisa ser 4".into());
+    }
+    let section = |name: &str| -> Result<&serde_json::Map<String, serde_json::Value>, String> {
+        obj.get(name)
+            .and_then(|v| v.as_object())
+            .ok_or_else(|| format!("config inválido: seção '{name}' ausente"))
+    };
+    let check_bool = |sec: &serde_json::Map<String, serde_json::Value>, sec_name: &str, key: &str| -> Result<(), String> {
+        if !sec.get(key).map(|v| v.is_boolean()).unwrap_or(false) {
+            return Err(format!("config inválido: {sec_name}.{key} precisa ser booleano"));
+        }
+        Ok(())
+    };
+    let check_num = |sec: &serde_json::Map<String, serde_json::Value>, sec_name: &str, key: &str, min: f64, max: f64| -> Result<(), String> {
+        let v = sec
+            .get(key)
+            .and_then(|v| v.as_f64())
+            .ok_or_else(|| format!("config inválido: {sec_name}.{key} precisa ser número"))?;
+        if !v.is_finite() || v < min || v > max {
+            return Err(format!("config inválido: {sec_name}.{key} fora da faixa ({min}..{max})"));
+        }
+        Ok(())
+    };
+    let check_enum = |sec: &serde_json::Map<String, serde_json::Value>, sec_name: &str, key: &str, allowed: &[&str]| -> Result<(), String> {
+        let v = sec
+            .get(key)
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| format!("config inválido: {sec_name}.{key} precisa ser texto"))?;
+        if !allowed.contains(&v) {
+            return Err(format!("config inválido: {sec_name}.{key} deve ser um de {allowed:?}"));
+        }
+        Ok(())
+    };
+
+    let aim = section("aim")?;
+    check_bool(aim, "aim", "enabled")?;
+    check_bool(aim, "aim", "ignore_teammates")?;
+    check_bool(aim, "aim", "visible_only")?;
+    check_bool(aim, "aim", "bone_mix")?;
+    check_bool(aim, "aim", "bone_mix_distance_bias")?;
+    check_num(aim, "aim", "fov_deg", 0.5, 90.0)?;
+    check_num(aim, "aim", "lead_ms", 0.0, 150.0)?;
+    check_num(aim, "aim", "tick_hz", 10.0, 500.0)?;
+    check_num(aim, "aim", "visibility_grace_ms", 0.0, 1000.0)?;
+    check_num(aim, "aim", "max_distance_m", 0.0, 500.0)?;
+    check_enum(aim, "aim", "bone", &["head", "neck", "chest"])?;
+    check_enum(aim, "aim", "target", &["crosshair", "distance", "lowest_hp"])?;
+
+    let humanizer = section("humanizer")?;
+    check_bool(humanizer, "humanizer", "lock_stop_only")?;
+    check_bool(humanizer, "humanizer", "override_enabled")?;
+    check_num(humanizer, "humanizer", "correction_tau_ms", 1.0, 200.0)?;
+    check_num(humanizer, "humanizer", "duration_jitter_pct", 0.0, 50.0)?;
+    check_num(humanizer, "humanizer", "arc_pct", 0.0, 50.0)?;
+    check_num(humanizer, "humanizer", "override_residual_deg", 0.05, 5.0)?;
+    check_num(humanizer, "humanizer", "override_window_ms", 10.0, 500.0)?;
+    check_num(humanizer, "humanizer", "override_pause_ms", 50.0, 2000.0)?;
+
+    let rcs = section("rcs")?;
+    check_bool(rcs, "rcs", "enabled")?;
+    check_num(rcs, "rcs", "strength", 0.0, 2.0)?;
+    check_num(rcs, "rcs", "max_step_deg", 1.0, 45.0)?;
+    check_num(rcs, "rcs", "tail_ms", 0.0, 2000.0)?;
+    let rw = rcs
+        .get("weapons")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| "config inválido: rcs.weapons ausente".to_string())?;
+    for key in ["ak", "m4", "awp", "ssg", "pistol", "deagle"] {
+        if !rw.get(key).map(|v| v.is_boolean()).unwrap_or(false) {
+            return Err(format!("config inválido: rcs.weapons.{key} precisa ser booleano"));
+        }
+    }
+
+    let scope = section("scope")?;
+    check_enum(scope, "scope", "mode", &["auto", "scope", "noscope"])?;
+    let zoom = scope
+        .get("zoom")
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| "config inválido: scope.zoom precisa ser inteiro".to_string())?;
+    if zoom != 1 && zoom != 2 {
+        return Err("config inválido: scope.zoom deve ser 1 ou 2".into());
+    }
+    check_bool(scope, "scope", "respect_manual")?;
+    check_num(scope, "scope", "toggle_cooldown_ms", 20.0, 2000.0)?;
+    check_num(scope, "scope", "hold_ms", 10.0, 250.0)?;
+    check_num(scope, "scope", "release_ms", 0.0, 2000.0)?;
+    check_num(scope, "scope", "manual_override_ms", 50.0, 5000.0)?;
+
+    let trigger = section("triggerbot")?;
+    check_bool(trigger, "triggerbot", "enabled")?;
+    check_bool(trigger, "triggerbot", "defer_when_user_firing")?;
+    check_num(trigger, "triggerbot", "delay_ms", 0.0, 1000.0)?;
+    check_num(trigger, "triggerbot", "hold_ms", 5.0, 500.0)?;
+    check_num(trigger, "triggerbot", "cooldown_ms", 0.0, 2000.0)?;
+    check_num(trigger, "triggerbot", "max_distance_m", 0.0, 500.0)?;
+    check_num(trigger, "triggerbot", "min_hitchance", 0.0, 1.0)?;
+    check_num(trigger, "triggerbot", "accuracy_zero", 0.001, 10.0)?;
+
+    let keys = section("keys")?;
+    validate_key_bindings(keys)?;
+    Ok(())
+}
+
+fn write_local_config(root: &Path, config: &serde_json::Value) -> Result<(PathBuf, String), String> {
+    validate_config(config)?;
+    let dir = root.join("config");
+    fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+    let local = dir.join("local.json");
+    let mut backup = String::new();
+    if local.is_file() {
+        let bak = dir.join("local.json.bak");
+        if fs::copy(&local, &bak).is_ok() {
+            backup = format!(" (backup: {})", bak.display());
+        }
+    }
+    let pretty = serde_json::to_string_pretty(config).map_err(|e| format!("serialização do config: {e}"))?;
+    let tmp = dir.join("local.json.tmp");
+    fs::write(&tmp, pretty).map_err(|e| format!("gravação {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, &local).map_err(|e| format!("gravação {}: {e}", local.display()))?;
+    Ok((local, backup))
+}
+
+fn merge_json(base: &serde_json::Value, over: &serde_json::Value) -> serde_json::Value {
+    match (base, over) {
+        (serde_json::Value::Object(b), serde_json::Value::Object(o)) => {
+            let mut out = b.clone();
+            for (k, v) in o {
+                let merged = match out.get(k) {
+                    Some(bv) => merge_json(bv, v),
+                    None => v.clone(),
+                };
+                out.insert(k.clone(), merged);
+            }
+            serde_json::Value::Object(out)
+        }
+        _ => over.clone(),
+    }
+}
+
+fn preset_meta(name: &str) -> (&'static str, &'static str) {
+    match name {
+        "casual" => (
+            "Casual (usuário comum)",
+            "Mira suave, triggerbot desligado, anti-parede e override humano ativos. Bom para começar.",
+        ),
+        "pro" => (
+            "Pro",
+            "Mira mais rápida, RCS ativo, triggerbot com hitchance alta e deferência ao tiro manual.",
+        ),
+        "streamer" => (
+            "Streamer",
+            "Movimento mais natural e lento, reação maior, triggerbot desligado e override reforçado.",
+        ),
+        "rage" => (
+            "Rage (xitar no talo)",
+            "Tudo no máximo: FOV 45°, triggerbot 0 ms/5 ms, RCS 2.0 em todas as armas, teclas always, sem anti-parede/override.",
+        ),
+        _ => ("Preset", ""),
+    }
+}
+
+fn read_presets(root: &Path) -> Vec<PresetView> {
+    let dir = root.join("config").join("presets");
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() || path.extension().and_then(|e| e.to_str()) != Some("json") {
+            continue;
+        }
+        let Some(name) = path.file_stem().and_then(|s| s.to_str()).map(|s| s.to_string()) else {
+            continue;
+        };
+        let Ok(text) = fs::read_to_string(&path) else { continue };
+        let Ok(config) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
+        if validate_config(&config).is_err() {
+            continue;
+        }
+        let (label, description) = preset_meta(&name);
+        out.push(PresetView {
+            name,
+            label: label.to_string(),
+            description: description.to_string(),
+            config,
+        });
+    }
+    let order = |n: &str| match n {
+        "casual" => 0,
+        "pro" => 1,
+        "streamer" => 2,
+        "rage" => 3,
+        _ => 9,
+    };
+    out.sort_by(|a, b| order(&a.name).cmp(&order(&b.name)).then_with(|| a.name.cmp(&b.name)));
+    out
+}
+
+fn read_config_view(layout: &Layout) -> Result<ConfigView, String> {
+    let local_path = layout.root.join("config").join("local.json");
+    let default_path = layout.root.join("config").join("default.json");
+    let default_text = fs::read_to_string(&default_path).map_err(|e| format!("default.json: {e}"))?;
+    let default_config: serde_json::Value =
+        serde_json::from_str(&default_text).map_err(|e| format!("default.json inválido: {e}"))?;
+    let presets = read_presets(&layout.root);
+    if local_path.is_file() {
+        let text = fs::read_to_string(&local_path).map_err(|e| format!("local.json: {e}"))?;
+        let local_config: serde_json::Value =
+            serde_json::from_str(&text).map_err(|e| format!("local.json inválido: {e}"))?;
+        // Campos novos (v4) entram pelos defaults mesmo que o local.json seja antigo.
+        let mut config = merge_json(&default_config, &local_config);
+        if let (serde_json::Value::Object(map), Some(ver)) = (&mut config, default_config.get("version")) {
+            map.insert("version".into(), ver.clone());
+        }
+        Ok(ConfigView {
+            path: local_path.to_string_lossy().to_string(),
+            source: "local".into(),
+            config,
+            default_config,
+            presets,
+        })
+    } else {
+        Ok(ConfigView {
+            path: default_path.to_string_lossy().to_string(),
+            source: "default".into(),
+            config: default_config.clone(),
+            default_config,
+            presets,
+        })
+    }
+}
+
+fn load_preset_file(root: &Path, name: &str) -> Result<serde_json::Value, String> {
+    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        return Err("preset inválido".into());
+    }
+    let path = root.join("config").join("presets").join(format!("{name}.json"));
+    let text = fs::read_to_string(&path).map_err(|e| format!("preset {name}: {e}"))?;
+    let cfg: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("preset {name} inválido: {e}"))?;
+    validate_config(&cfg).map_err(|e| format!("preset {name}: {e}"))?;
+    Ok(cfg)
+}
+
+fn tail_file(path: &Path, max_bytes: usize) -> String {
+    let Ok(bytes) = fs::read(path) else {
+        return String::new();
+    };
+    let start = bytes.len().saturating_sub(max_bytes);
+    String::from_utf8_lossy(&bytes[start..]).to_string()
 }
 
 fn find_processes(exe_name: &str) -> Vec<u32> {
@@ -366,13 +852,21 @@ fn truncate_log(text: &str) -> String {
 }
 
 #[tauri::command]
-fn hub_state(state: State<'_, Mutex<HubRuntime>>) -> HubState {
+fn hub_state(app: AppHandle, state: State<'_, Mutex<HubRuntime>>) -> HubState {
     let layout = detect_layout();
     let cs2_pids = find_processes("cs2.exe");
-    let mut rt = state.lock().unwrap();
-    rt.reap();
-    let core_pid = rt.core.as_ref().map(|c| c.id());
-    let panel_pid = rt.panel.as_ref().map(|c| c.id());
+    let (core_running, core_pid, panel_running, panel_pid) = {
+        let mut rt = state.lock().unwrap();
+        rt.reap();
+        (
+            rt.core_running(),
+            rt.core.as_ref().map(|c| c.id()),
+            rt.panel_running(),
+            rt.panel.as_ref().map(|c| c.id()),
+        )
+    };
+    let config_source = if layout.root.join("config").join("local.json").is_file() { "local" } else { "default" };
+    sync_tray_status(&app, core_running);
     HubState {
         version: env!("CARGO_PKG_VERSION").to_string(),
         root: layout.root.to_string_lossy().to_string(),
@@ -385,14 +879,69 @@ fn hub_state(state: State<'_, Mutex<HubRuntime>>) -> HubState {
         build: read_build_info(&layout.root),
         cs2_running: !cs2_pids.is_empty(),
         cs2_pids,
-        core_running: rt.core_running(),
+        core_running,
         core_pid,
-        panel_running: rt.panel_running(),
+        panel_running,
         panel_pid,
-        config: read_config_summary(&layout.config),
+        config: read_config_summary(&layout),
+        config_source: config_source.to_string(),
+        last_session: read_session_summary(&layout.root),
         log_dir: log_dir().to_string_lossy().to_string(),
         target_build: TARGET_BUILD,
         updater_configured: true,
+    }
+}
+
+#[tauri::command]
+fn get_config() -> Result<ConfigView, String> {
+    let layout = detect_layout();
+    read_config_view(&layout)
+}
+
+#[tauri::command]
+fn save_config(config: serde_json::Value) -> Result<ActionResult, String> {
+    let layout = detect_layout();
+    let (path, backup) = write_local_config(&layout.root, &config)?;
+    Ok(ActionResult {
+        ok: true,
+        message: format!("Config salvo em {}{}", path.display(), backup),
+        log: String::new(),
+    })
+}
+
+#[tauri::command]
+fn apply_preset(name: String) -> Result<ActionResult, String> {
+    let layout = detect_layout();
+    let cfg = load_preset_file(&layout.root, &name)?;
+    let (path, backup) = write_local_config(&layout.root, &cfg)?;
+    let (label, _) = preset_meta(&name);
+    Ok(ActionResult {
+        ok: true,
+        message: format!("Preset {label} aplicado em {}{}", path.display(), backup),
+        log: String::new(),
+    })
+}
+
+#[tauri::command]
+fn diagnostics() -> Diagnostics {
+    let layout = detect_layout();
+    let dir = log_dir();
+    let core_out = tail_file(&dir.join("core.out.log"), 16000);
+    let core_err = tail_file(&dir.join("core.err.log"), 4000);
+    let mut core_log_tail = core_out;
+    if !core_err.trim().is_empty() {
+        if !core_log_tail.is_empty() && !core_log_tail.ends_with('\n') {
+            core_log_tail.push('\n');
+        }
+        core_log_tail.push_str("--- stderr ---\n");
+        core_log_tail.push_str(&core_err);
+    }
+    Diagnostics {
+        core_log_tail,
+        panel_log_tail: tail_file(&dir.join("panel.err.log"), 4000),
+        session: read_session_summary(&layout.root),
+        stats_path: layout.root.join("stats").join("last-session.json").to_string_lossy().to_string(),
+        log_dir: dir.to_string_lossy().to_string(),
     }
 }
 
@@ -702,17 +1251,31 @@ fn find_steam_exe() -> Option<PathBuf> {
     candidates.into_iter().find(|p| p.is_file())
 }
 
-fn build_log_files(name: &str) -> Result<(File, File), String> {
+fn log_paths(name: &str) -> (PathBuf, PathBuf) {
     let dir = log_dir();
+    (dir.join(format!("{name}.out.log")), dir.join(format!("{name}.err.log")))
+}
+
+fn rotate_log_if_big(path: &Path, max_bytes: u64) {
+    if fs::metadata(path).map(|m| m.len() > max_bytes).unwrap_or(false) {
+        let old = path.with_extension("old.log");
+        let _ = fs::remove_file(&old);
+        let _ = fs::rename(path, old);
+    }
+}
+
+fn build_log_files(name: &str) -> Result<(File, File), String> {
+    let (out_path, err_path) = log_paths(name);
+    rotate_log_if_big(&out_path, 2 * 1024 * 1024);
     let out = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join(format!("{name}.out.log")))
+        .open(&out_path)
         .map_err(|e| format!("log {name}.out.log: {e}"))?;
     let err = OpenOptions::new()
         .create(true)
         .append(true)
-        .open(dir.join(format!("{name}.err.log")))
+        .open(&err_path)
         .map_err(|e| format!("log {name}.err.log: {e}"))?;
     Ok((out, err))
 }
@@ -756,25 +1319,34 @@ fn stop_runtime(rt: &mut HubRuntime) {
     }
 }
 
-fn attach_runtime(rt: &mut HubRuntime) -> ActionResult {
+struct AttachStart {
+    core_pid: u32,
+    log_path: PathBuf,
+    start_off: u64,
+    panel_note: String,
+}
+
+fn spawn_attach(rt: &mut HubRuntime) -> Result<AttachStart, ActionResult> {
     rt.reap();
     if rt.core_running() {
-        return ActionResult { ok: true, message: "ONZ já está anexado".into(), log: String::new() };
+        return Err(ActionResult { ok: true, message: "ONZ já está anexado".into(), log: String::new() });
     }
     let layout = detect_layout();
     if !layout.core.is_file() {
-        return ActionResult { ok: false, message: format!("onz-core.exe não encontrado em {}", layout.core.display()), log: String::new() };
+        return Err(ActionResult { ok: false, message: format!("onz-core.exe não encontrado em {}", layout.core.display()), log: String::new() });
     }
     if find_processes("cs2.exe").is_empty() {
-        return ActionResult { ok: false, message: "Abra o CS2 e entre em um mapa antes de anexar".into(), log: String::new() };
+        return Err(ActionResult { ok: false, message: "Abra o CS2 e entre em um mapa antes de anexar".into(), log: String::new() });
     }
     let (event_name, event) = match make_stop_event() {
         Ok(v) => v,
-        Err(e) => return ActionResult { ok: false, message: e, log: String::new() },
+        Err(e) => return Err(ActionResult { ok: false, message: e, log: String::new() }),
     };
+    let (out_path, _) = log_paths("core");
+    let start_off = fs::metadata(&out_path).map(|m| m.len()).unwrap_or(0);
     let (core_out, core_err) = match build_log_files("core") {
         Ok(f) => f,
-        Err(e) => return ActionResult { ok: false, message: e, log: String::new() },
+        Err(e) => return Err(ActionResult { ok: false, message: e, log: String::new() }),
     };
     let mut cmd = Command::new(&layout.core);
     cmd.args(["--run", "--stop-event", &event_name])
@@ -785,8 +1357,9 @@ fn attach_runtime(rt: &mut HubRuntime) -> ActionResult {
         .creation_flags(CREATE_NO_WINDOW);
     let core_child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) => return ActionResult { ok: false, message: format!("falha ao iniciar onz-core: {e}"), log: String::new() },
+        Err(e) => return Err(ActionResult { ok: false, message: format!("falha ao iniciar onz-core: {e}"), log: String::new() }),
     };
+    let core_pid = core_child.id();
     rt.core = Some(core_child);
     rt.stop_event = Some(event);
     let mut panel_note = String::from("painel: não encontrado");
@@ -811,28 +1384,149 @@ fn attach_runtime(rt: &mut HubRuntime) -> ActionResult {
         }
     }
     rt.last_action = "attach".into();
+    Ok(AttachStart { core_pid, log_path: out_path, start_off, panel_note })
+}
+
+fn log_since(path: &Path, start_off: u64) -> String {
+    let Ok(bytes) = fs::read(path) else {
+        return String::new();
+    };
+    if bytes.len() as u64 <= start_off {
+        return String::new();
+    }
+    String::from_utf8_lossy(&bytes[start_off as usize..]).to_string()
+}
+
+fn friendly_attach_error(log: &str) -> String {
+    for line in log.lines() {
+        let trimmed = line.trim();
+        if let Some(rest) = trimmed.strip_prefix("ERRO:") {
+            return rest.trim().to_string();
+        }
+    }
+    for line in log.lines().rev() {
+        let trimmed = line.trim();
+        if !trimmed.is_empty() {
+            return trimmed.trim_start_matches("erro ........ ").to_string();
+        }
+    }
+    "onz-core encerrou antes de confirmar o gate de runtime".into()
+}
+
+fn attach_and_report(app: &AppHandle) -> ActionResult {
+    let start = {
+        let state = app.state::<Mutex<HubRuntime>>();
+        let mut rt = state.lock().unwrap();
+        match spawn_attach(&mut rt) {
+            Ok(s) => s,
+            Err(res) => return res,
+        }
+    };
+    let started = std::time::Instant::now();
+    let mut extended = false;
+    let mut ready = false;
+    let mut exited = false;
+    loop {
+        std::thread::sleep(Duration::from_millis(80));
+        let alive = find_processes("onz-core.exe").contains(&start.core_pid);
+        let log = log_since(&start.log_path, start.start_off);
+        if log.contains("arma ........") {
+            ready = true;
+            break;
+        }
+        if log.contains("aguardando ...") {
+            extended = true;
+        }
+        if !alive {
+            exited = true;
+            break;
+        }
+        let limit = if extended { Duration::from_millis(11800) } else { Duration::from_millis(3600) };
+        if started.elapsed() >= limit {
+            break;
+        }
+    }
+    let log = log_since(&start.log_path, start.start_off);
+    if ready {
+        sync_tray_status(app, true);
+        let gate_note = log
+            .lines()
+            .find(|l| l.contains("runtime gate . build ok"))
+            .map(|l| l.trim().trim_start_matches("runtime gate . ").to_string())
+            .map(|g| format!(" · {g}"))
+            .unwrap_or_default();
+        return ActionResult {
+            ok: true,
+            message: format!("Anexado read-only ({}){} — logs em {}", start.panel_note, gate_note, log_dir().display()),
+            log: format!("sessão confirmada pelo core em {} ms", started.elapsed().as_millis()),
+        };
+    }
+    let still_alive = find_processes("onz-core.exe").contains(&start.core_pid);
+    if !exited && still_alive {
+        sync_tray_status(app, true);
+        return ActionResult {
+            ok: true,
+            message: format!(
+                "Anexado; onz-core ainda subindo (sem confirmação do gate em {} ms) — acompanhe em Diagnóstico",
+                started.elapsed().as_millis()
+            ),
+            log: truncate_log(log.trim()),
+        };
+    }
+    {
+        let state = app.state::<Mutex<HubRuntime>>();
+        let mut rt = state.lock().unwrap();
+        stop_runtime(&mut rt);
+        rt.last_action = "attach falhou".into();
+        rt.last_log = log.clone();
+    }
+    sync_tray_status(app, false);
+    ActionResult {
+        ok: false,
+        message: format!("Falha ao anexar: {}", friendly_attach_error(&log)),
+        log: truncate_log(log.trim()),
+    }
+}
+
+#[tauri::command]
+async fn attach(app: AppHandle) -> ActionResult {
+    let handle = app.clone();
+    match tauri::async_runtime::spawn_blocking(move || attach_and_report(&handle)).await {
+        Ok(r) => r,
+        Err(e) => ActionResult { ok: false, message: format!("falha interna no attach: {e}"), log: String::new() },
+    }
+}
+
+#[tauri::command]
+fn detach(app: AppHandle, state: State<'_, Mutex<HubRuntime>>) -> ActionResult {
+    let was = {
+        let mut rt = state.lock().unwrap();
+        let was = rt.core_running() || rt.panel_running();
+        stop_runtime(&mut rt);
+        was
+    };
+    sync_tray_status(&app, false);
     ActionResult {
         ok: true,
-        message: format!("Anexado read-only (aim + assist) — {} — logs em {}", panel_note, log_dir().display()),
+        message: if was { "Desanexado; botões soltos e processos encerrados".into() } else { "Nada estava anexado".into() },
         log: String::new(),
     }
 }
 
 #[tauri::command]
-fn attach(state: State<'_, Mutex<HubRuntime>>) -> ActionResult {
-    let mut rt = state.lock().unwrap();
-    attach_runtime(&mut rt)
+fn quit_app(app: AppHandle, state: State<'_, Mutex<HubRuntime>>) {
+    QUITTING.store(true, Ordering::SeqCst);
+    {
+        let mut rt = state.lock().unwrap();
+        stop_runtime(&mut rt);
+    }
+    app.exit(0);
 }
 
 #[tauri::command]
-fn detach(state: State<'_, Mutex<HubRuntime>>) -> ActionResult {
-    let mut rt = state.lock().unwrap();
-    let was = rt.core_running() || rt.panel_running();
-    stop_runtime(&mut rt);
-    ActionResult {
-        ok: true,
-        message: if was { "Desanexado; botões soltos e processos encerrados".into() } else { "Nada estava anexado".into() },
-        log: String::new(),
+fn hide_to_tray(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.hide();
     }
 }
 
@@ -847,6 +1541,7 @@ fn open_path(kind: String, state: State<'_, Mutex<HubRuntime>>) -> ActionResult 
             let _ = state;
             log_dir()
         }
+        "stats" => layout.root.join("stats"),
         _ => layout.root.clone(),
     };
     match Command::new("explorer.exe").arg(&path).spawn() {
@@ -926,6 +1621,7 @@ async fn install_update(app: AppHandle) -> ActionResult {
     let handle = app.clone();
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(1200));
+        QUITTING.store(true, Ordering::SeqCst);
         handle.exit(0);
     });
     ActionResult {
@@ -945,33 +1641,58 @@ fn show_main(app: &AppHandle) {
     }
 }
 
+fn sync_tray_status(app: &AppHandle, attached: bool) {
+    let state = app.state::<Mutex<TrayState>>();
+    let mut ts = state.lock().unwrap();
+    if ts.last_attached == Some(attached) && ts.items.is_some() {
+        return;
+    }
+    if let Some(items) = ts.items.as_ref() {
+        let _ = items.attach.set_enabled(!attached);
+        let _ = items.detach.set_enabled(attached);
+    }
+    ts.last_attached = Some(attached);
+    if let Some(tray) = app.tray_by_id("onz-tray") {
+        let tip = if attached { "ONZ / CS2 — anexado" } else { "ONZ / CS2 — pronto" };
+        let _ = tray.set_tooltip(Some(tip));
+    }
+}
+
 fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     let show = MenuItem::with_id(app, "show", "Abrir ONZ Hub", true, None::<&str>)?;
     let attach_item = MenuItem::with_id(app, "attach", "Jogar agora (anexar)", true, None::<&str>)?;
-    let detach_item = MenuItem::with_id(app, "detach", "Desanexar", true, None::<&str>)?;
+    let detach_item = MenuItem::with_id(app, "detach", "Desanexar", false, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Sair", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let menu = Menu::with_items(app, &[&show, &attach_item, &sep, &detach_item, &sep, &quit_item])?;
-    let mut builder = TrayIconBuilder::new()
+    {
+        let tray_state = app.state::<Mutex<TrayState>>();
+        let mut ts = tray_state.lock().unwrap();
+        ts.items = Some(TrayItems { attach: attach_item, detach: detach_item });
+    }
+    let mut builder = TrayIconBuilder::with_id("onz-tray")
         .menu(&menu)
-        .tooltip("ONZ / CS2")
+        .tooltip("ONZ / CS2 — pronto")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main(app),
             "attach" => {
-                let state = app.state::<Mutex<HubRuntime>>();
-                let mut rt = state.lock().unwrap();
-                let res = attach_runtime(&mut rt);
-                rt.last_action = res.message.clone();
-                rt.last_log = res.log;
+                let handle = app.clone();
+                std::thread::spawn(move || {
+                    attach_and_report(&handle);
+                });
             }
             "detach" => {
-                let state = app.state::<Mutex<HubRuntime>>();
-                let mut rt = state.lock().unwrap();
-                stop_runtime(&mut rt);
-                rt.last_action = "Desanexado pelo tray".into();
+                {
+                    let state = app.state::<Mutex<HubRuntime>>();
+                    let mut rt = state.lock().unwrap();
+                    stop_runtime(&mut rt);
+                    rt.last_action = "Desanexado pelo tray".into();
+                }
+                sync_tray_status(app, false);
             }
             "quit" => {
+                QUITTING.store(true, Ordering::SeqCst);
                 {
                     let state = app.state::<Mutex<HubRuntime>>();
                     let mut rt = state.lock().unwrap();
@@ -998,17 +1719,68 @@ fn build_tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
+static INSTANCE_GUARD: OnceLock<usize> = OnceLock::new();
+static QUITTING: AtomicBool = AtomicBool::new(false);
+static CLOSE_HINT_SHOWN: AtomicBool = AtomicBool::new(false);
+
+fn acquire_single_instance() -> bool {
+    let name: Vec<u16> = OsStr::new("Local\\ONZ_Hub_Single_Instance")
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    unsafe {
+        let handle = CreateMutexW(std::ptr::null(), 1, name.as_ptr());
+        if handle.is_null() {
+            return true;
+        }
+        let already = GetLastError() == 183; // ERROR_ALREADY_EXISTS
+        if already {
+            CloseHandle(handle);
+            false
+        } else {
+            let _ = INSTANCE_GUARD.set(handle as usize);
+            true
+        }
+    }
+}
+
+fn focus_existing_window() {
+    let title: Vec<u16> = OsStr::new("ONZ / CS2").encode_wide().chain(std::iter::once(0)).collect();
+    for _ in 0..30 {
+        unsafe {
+            let hwnd = FindWindowW(std::ptr::null(), title.as_ptr());
+            if !hwnd.is_null() {
+                ShowWindow(hwnd, SW_RESTORE);
+                SetForegroundWindow(hwnd);
+                break;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(80));
+    }
+}
+
 pub fn run() {
+    if !acquire_single_instance() {
+        focus_existing_window();
+        return;
+    }
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Mutex::new(HubRuntime::default()))
+        .manage(Mutex::new(TrayState::default()))
         .invoke_handler(tauri::generate_handler![
             hub_state,
+            get_config,
+            save_config,
+            apply_preset,
+            diagnostics,
             check_build,
             sync_offsets,
             launch_cs2,
             attach,
             detach,
+            quit_app,
+            hide_to_tray,
             open_path,
             check_update,
             install_update
@@ -1019,8 +1791,15 @@ pub fn run() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
+                if QUITTING.load(Ordering::SeqCst) {
+                    return;
+                }
                 api.prevent_close();
-                let _ = window.hide();
+                if CLOSE_HINT_SHOWN.swap(true, Ordering::SeqCst) {
+                    let _ = window.hide();
+                } else {
+                    let _ = window.emit("close-to-tray", ());
+                }
             }
         })
         .build(tauri::generate_context!())
@@ -1165,5 +1944,112 @@ mod tests {
         let layout = detect_layout();
         let info = read_build_info(&layout.root).expect("build info");
         assert_eq!(info.build, TARGET_BUILD);
+    }
+
+    #[test]
+    fn config_validation_accepts_default_and_rejects_bad_values() {
+        let layout = detect_layout();
+        let text = fs::read_to_string(layout.root.join("config").join("default.json")).unwrap();
+        let mut cfg: serde_json::Value = serde_json::from_str(&text).unwrap();
+        validate_config(&cfg).expect("default.json v4 válido");
+
+        cfg["aim"]["fov_deg"] = serde_json::json!(200.0);
+        assert!(validate_config(&cfg).unwrap_err().contains("aim.fov_deg"));
+        cfg["aim"]["fov_deg"] = serde_json::json!(8.0);
+        cfg["scope"]["mode"] = serde_json::json!("hacked");
+        assert!(validate_config(&cfg).unwrap_err().contains("scope.mode"));
+        cfg["scope"]["mode"] = serde_json::json!("auto");
+        cfg["triggerbot"]["min_hitchance"] = serde_json::json!(1.5);
+        assert!(validate_config(&cfg).unwrap_err().contains("triggerbot.min_hitchance"));
+        cfg["triggerbot"]["min_hitchance"] = serde_json::json!(0.7);
+        cfg["aim"]["visible_only"] = serde_json::json!("sim");
+        assert!(validate_config(&cfg).unwrap_err().contains("aim.visible_only"));
+        cfg["aim"]["visible_only"] = serde_json::json!(true);
+        cfg["aim"]["visibility_grace_ms"] = serde_json::json!(5000.0);
+        assert!(validate_config(&cfg).unwrap_err().contains("aim.visibility_grace_ms"));
+        cfg["aim"]["visibility_grace_ms"] = serde_json::json!(100.0);
+        cfg["humanizer"]["override_residual_deg"] = serde_json::json!(9.0);
+        assert!(validate_config(&cfg).unwrap_err().contains("humanizer.override_residual_deg"));
+        cfg["humanizer"]["override_residual_deg"] = serde_json::json!(0.25);
+        cfg["scope"]["manual_override_ms"] = serde_json::json!(1.0);
+        assert!(validate_config(&cfg).unwrap_err().contains("scope.manual_override_ms"));
+        cfg["scope"]["manual_override_ms"] = serde_json::json!(1500.0);
+        cfg["keys"]["aim"] = serde_json::json!("lbutton");
+        assert!(validate_config(&cfg).unwrap_err().contains("keys.aim"));
+        cfg["keys"]["aim_mode"] = serde_json::json!("always");
+        cfg["keys"]["aim"] = serde_json::json!("always");
+        validate_config(&cfg).expect("always/always válido");
+        cfg["keys"]["aim_mode"] = serde_json::json!("hold");
+        cfg["keys"]["aim"] = serde_json::json!("xbutton2");
+        validate_config(&cfg).expect("xbutton2/hold válido");
+        cfg["keys"]["aim"] = serde_json::json!("always");
+        assert!(validate_config(&cfg).unwrap_err().contains("keys.aim"));
+        cfg["keys"]["aim"] = serde_json::json!("xbutton2");
+        cfg["keys"]["panic"] = serde_json::json!("always");
+        assert!(validate_config(&cfg).unwrap_err().contains("keys.panic"));
+        cfg["keys"]["panic"] = serde_json::json!("end");
+        cfg["version"] = serde_json::json!(3);
+        assert!(validate_config(&cfg).unwrap_err().contains("version"));
+    }
+
+    #[test]
+    fn presets_validate_and_migrate_old_local_config() {
+        let layout = detect_layout();
+        let presets = read_presets(&layout.root);
+        let names: Vec<&str> = presets.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, vec!["casual", "pro", "streamer", "rage"]);
+        for p in &presets {
+            validate_config(&p.config).unwrap_or_else(|e| panic!("preset {} inválido: {e}", p.name));
+            assert_eq!(p.config["version"], 4);
+        }
+        assert!(!presets[0].config["triggerbot"]["enabled"].as_bool().unwrap());
+        assert!(presets[3].config["triggerbot"]["enabled"].as_bool().unwrap());
+        assert_eq!(presets[3].config["keys"]["aim"], "always");
+        assert!(load_preset_file(&layout.root, "../evil").is_err());
+        assert!(load_preset_file(&layout.root, "inexistente").is_err());
+
+        // local.json v3 antigo: merge com defaults v4 preenche keys/visible_only/etc.
+        let default_text = fs::read_to_string(layout.root.join("config").join("default.json")).unwrap();
+        let default_config: serde_json::Value = serde_json::from_str(&default_text).unwrap();
+        let old_local = serde_json::json!({
+            "version": 3,
+            "aim": { "enabled": true, "fov_deg": 6.5 },
+            "triggerbot": { "enabled": true }
+        });
+        let mut merged = merge_json(&default_config, &old_local);
+        merged["version"] = default_config["version"].clone();
+        validate_config(&merged).expect("migração v3->v4 válida");
+        assert_eq!(merged["aim"]["fov_deg"], 6.5);
+        assert_eq!(merged["aim"]["visible_only"], true);
+        assert_eq!(merged["keys"]["aim"], "xbutton2");
+        assert_eq!(merged["triggerbot"]["enabled"], true);
+        assert_eq!(merged["triggerbot"]["defer_when_user_firing"], true);
+    }
+
+    #[test]
+    fn local_config_write_is_atomic_and_keeps_backup() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("onz-hub-cfg-test-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(root.join("config")).unwrap();
+        let layout = detect_layout();
+        let text = fs::read_to_string(layout.root.join("config").join("default.json")).unwrap();
+        let mut cfg: serde_json::Value = serde_json::from_str(&text).unwrap();
+        cfg["aim"]["fov_deg"] = serde_json::json!(5.5);
+        let (path, backup) = write_local_config(&root, &cfg).unwrap();
+        assert!(path.ends_with("local.json"));
+        assert!(backup.is_empty());
+        assert!(root.join("config").join("local.json").is_file());
+        cfg["aim"]["fov_deg"] = serde_json::json!(6.5);
+        let (_, backup2) = write_local_config(&root, &cfg).unwrap();
+        assert!(backup2.contains("local.json.bak"));
+        let saved: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join("config").join("local.json")).unwrap()).unwrap();
+        assert_eq!(saved["aim"]["fov_deg"], 6.5);
+        let bak: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join("config").join("local.json.bak")).unwrap()).unwrap();
+        assert_eq!(bak["aim"]["fov_deg"], 5.5);
+        cfg["aim"]["fov_deg"] = serde_json::json!(-1.0);
+        assert!(write_local_config(&root, &cfg).is_err());
+        let _ = fs::remove_dir_all(&root);
     }
 }

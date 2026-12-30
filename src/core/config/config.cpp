@@ -1,6 +1,7 @@
 #include "core/config/config.hpp"
 
 #include "core/common.hpp"
+#include "core/input/keys.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -92,7 +93,7 @@ bool parse_scope_mode(const std::string& s, ScopeMode& out) {
 
 Config make_default_config() {
     Config c;
-    c.version = 3;
+    c.version = 4;
     c.aim.enabled = true;
     c.aim.tick_hz = 125.0f;
     c.aim.lead_ms = 20.0f;
@@ -104,6 +105,11 @@ Config make_default_config() {
     c.aim.target.distance_switch_ratio = 0.85f;
     c.aim.target.hp_switch_margin = 15;
     c.aim.target.ignore_teammates = true;
+    c.aim.target.visible_only = true;
+    c.aim.target.visibility_grace_ms = 100.0f;
+    c.aim.target.max_distance_m = 0.0f;
+    c.aim.target.bone_mix_enabled = true;
+    c.aim.target.bone_mix_distance_bias = false;
 
     c.mouse.sensitivity = 2.0f;
     c.mouse.m_yaw = 0.022f;
@@ -112,6 +118,14 @@ Config make_default_config() {
     c.humanizer.seed = 0;
     c.humanizer.lost_grace_ms = 150.0f;
     c.humanizer.correction_gain = 0.55f;
+    c.humanizer.correction_tau_ms = 35.0f;
+    c.humanizer.duration_jitter_pct = 12.0f;
+    c.humanizer.arc_pct = 10.0f;
+    c.humanizer.lock_stop_only = true;
+    c.humanizer.override_enabled = true;
+    c.humanizer.override_residual_deg = 0.25f;
+    c.humanizer.override_window_ms = 80.0f;
+    c.humanizer.override_pause_ms = 300.0f;
     c.humanizer.base = default_params();
     const HumanParams base = c.humanizer.base;
 
@@ -141,12 +155,14 @@ Config make_default_config() {
     c.rcs.per_weapon[static_cast<size_t>(WeaponClass::AK)] = true;
     c.rcs.per_weapon[static_cast<size_t>(WeaponClass::M4)] = true;
 
-    // AWP/SSG: autoscope default no zoom 1.
+    // AWP/SSG: autoscope default no zoom 1, respeitando zoom manual.
     c.scope.mode = ScopeMode::Auto;
     c.scope.zoom = 1;
     c.scope.toggle_cooldown_ms = 300.0f;
     c.scope.hold_ms = 50.0f;
     c.scope.release_ms = 250.0f;
+    c.scope.respect_manual = true;
+    c.scope.manual_override_ms = 1500.0f;
 
     // Triggerbot desligado por default (m_iIDEntIndex + delay/hold/cooldown).
     c.triggerbot.enabled = false;
@@ -156,6 +172,15 @@ Config make_default_config() {
     c.triggerbot.max_distance_m = 60.0f;
     c.triggerbot.min_hitchance = 0.70f;
     c.triggerbot.accuracy_zero = 0.25f;
+    c.triggerbot.defer_when_user_firing = true;
+
+    // Keybinds: mira em XButton2 (hold), triggerbot em XButton1 (hold),
+    // panic em End. Botoes esquerdo/direito sao reservados.
+    c.keys.aim = "xbutton2";
+    c.keys.aim_mode = "hold";
+    c.keys.triggerbot = "xbutton1";
+    c.keys.triggerbot_mode = "hold";
+    c.keys.panic = "end";
 
     c.stats.dir = "stats";
     return c;
@@ -282,6 +307,33 @@ std::filesystem::path resolve_write_config_path(const std::filesystem::path& exe
     return cwd / "config" / "local.json";
 }
 
+std::filesystem::path resolve_preset_path(const std::filesystem::path& exe_dir, const std::filesystem::path& cwd,
+                                          const std::string& name) {
+    if (name.empty()) return {};
+    const std::filesystem::path direct = std::filesystem::path(widen(name));
+    std::error_code ec;
+    if (direct.is_absolute() || name.find('/') != std::string::npos || name.find('\\') != std::string::npos) {
+        return direct;
+    }
+    std::string file = name;
+    if (file.size() < 5 || file.substr(file.size() - 5) != ".json") file += ".json";
+    for (const auto& base : {exe_dir, cwd}) {
+        const auto dir = find_config_dir(base);
+        if (!dir.empty()) {
+            const auto candidate = dir / "presets" / file;
+            if (std::filesystem::is_regular_file(candidate, ec)) return candidate;
+        }
+    }
+    for (const auto& base : {exe_dir, cwd}) {
+        const auto dir = find_repo_config_dir(base);
+        if (!dir.empty()) {
+            const auto candidate = dir / "presets" / file;
+            if (std::filesystem::is_regular_file(candidate, ec)) return candidate;
+        }
+    }
+    return {};
+}
+
 bool load_config(const std::filesystem::path& path, Config& out, std::string& err) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
@@ -322,6 +374,14 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
                 c.aim.target.hp_switch_margin = a["hp_switch_margin"].get<int>();
             if (a.contains("ignore_teammates") && a["ignore_teammates"].is_boolean())
                 c.aim.target.ignore_teammates = a["ignore_teammates"].get<bool>();
+            if (a.contains("visible_only") && a["visible_only"].is_boolean())
+                c.aim.target.visible_only = a["visible_only"].get<bool>();
+            if (a.contains("visibility_grace_ms")) c.aim.target.visibility_grace_ms = a["visibility_grace_ms"].get<float>();
+            if (a.contains("max_distance_m")) c.aim.target.max_distance_m = a["max_distance_m"].get<float>();
+            if (a.contains("bone_mix") && a["bone_mix"].is_boolean())
+                c.aim.target.bone_mix_enabled = a["bone_mix"].get<bool>();
+            if (a.contains("bone_mix_distance_bias") && a["bone_mix_distance_bias"].is_boolean())
+                c.aim.target.bone_mix_distance_bias = a["bone_mix_distance_bias"].get<bool>();
         }
         if (j.contains("mouse") && j["mouse"].is_object()) {
             const auto& m = j["mouse"];
@@ -341,6 +401,14 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
             c.humanizer.seed = h.value("seed", static_cast<uint64_t>(0));
             c.humanizer.lost_grace_ms = h.value("lost_grace_ms", c.humanizer.lost_grace_ms);
             c.humanizer.correction_gain = h.value("correction_gain", c.humanizer.correction_gain);
+            c.humanizer.correction_tau_ms = h.value("correction_tau_ms", c.humanizer.correction_tau_ms);
+            c.humanizer.duration_jitter_pct = h.value("duration_jitter_pct", c.humanizer.duration_jitter_pct);
+            c.humanizer.arc_pct = h.value("arc_pct", c.humanizer.arc_pct);
+            c.humanizer.lock_stop_only = h.value("lock_stop_only", c.humanizer.lock_stop_only);
+            c.humanizer.override_enabled = h.value("override_enabled", c.humanizer.override_enabled);
+            c.humanizer.override_residual_deg = h.value("override_residual_deg", c.humanizer.override_residual_deg);
+            c.humanizer.override_window_ms = h.value("override_window_ms", c.humanizer.override_window_ms);
+            c.humanizer.override_pause_ms = h.value("override_pause_ms", c.humanizer.override_pause_ms);
             if (h.contains("base")) {
                 c.humanizer.base = params_from_json(h["base"], c.humanizer.base);
                 // Perfis ausentes/incompletos herdam o base atual. Na migracao
@@ -390,6 +458,8 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
             c.scope.toggle_cooldown_ms = s.value("toggle_cooldown_ms", c.scope.toggle_cooldown_ms);
             c.scope.hold_ms = s.value("hold_ms", c.scope.hold_ms);
             c.scope.release_ms = s.value("release_ms", c.scope.release_ms);
+            c.scope.respect_manual = s.value("respect_manual", c.scope.respect_manual);
+            c.scope.manual_override_ms = s.value("manual_override_ms", c.scope.manual_override_ms);
         }
         if (j.contains("triggerbot") && j["triggerbot"].is_object()) {
             const auto& t = j["triggerbot"];
@@ -400,6 +470,17 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
             c.triggerbot.max_distance_m = t.value("max_distance_m", c.triggerbot.max_distance_m);
             c.triggerbot.min_hitchance = t.value("min_hitchance", c.triggerbot.min_hitchance);
             c.triggerbot.accuracy_zero = t.value("accuracy_zero", c.triggerbot.accuracy_zero);
+            c.triggerbot.defer_when_user_firing =
+                t.value("defer_when_user_firing", c.triggerbot.defer_when_user_firing);
+        }
+        // Config v3 -> v4: secao keys ausente entra com defaults v4.
+        if (j.contains("keys") && j["keys"].is_object()) {
+            const auto& k = j["keys"];
+            c.keys.aim = k.value("aim", c.keys.aim);
+            c.keys.aim_mode = k.value("aim_mode", c.keys.aim_mode);
+            c.keys.triggerbot = k.value("triggerbot", c.keys.triggerbot);
+            c.keys.triggerbot_mode = k.value("triggerbot_mode", c.keys.triggerbot_mode);
+            c.keys.panic = k.value("panic", c.keys.panic);
         }
         if (j.contains("stats") && j["stats"].is_object()) {
             c.stats.dir = j["stats"].value("dir", c.stats.dir);
@@ -413,6 +494,14 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
         if (c.aim.target.bone != kBoneHead && c.aim.target.bone != kBoneNeck && c.aim.target.bone != kBoneChest) {
             c.aim.target.bone = kBoneHead;
         }
+        c.aim.target.visibility_grace_ms = clampf(c.aim.target.visibility_grace_ms, 0.0f, 1000.0f);
+        c.aim.target.max_distance_m = clampf(c.aim.target.max_distance_m, 0.0f, 500.0f);
+        c.humanizer.correction_tau_ms = clampf(c.humanizer.correction_tau_ms, 1.0f, 200.0f);
+        c.humanizer.duration_jitter_pct = clampf(c.humanizer.duration_jitter_pct, 0.0f, 50.0f);
+        c.humanizer.arc_pct = clampf(c.humanizer.arc_pct, 0.0f, 50.0f);
+        c.humanizer.override_residual_deg = clampf(c.humanizer.override_residual_deg, 0.05f, 5.0f);
+        c.humanizer.override_window_ms = clampf(c.humanizer.override_window_ms, 10.0f, 500.0f);
+        c.humanizer.override_pause_ms = clampf(c.humanizer.override_pause_ms, 50.0f, 2000.0f);
         c.rcs.strength = clampf(c.rcs.strength, 0.0f, 2.0f);
         c.rcs.max_step_deg = clampf(c.rcs.max_step_deg, 1.0f, 45.0f);
         c.rcs.tail_ms = clampf(c.rcs.tail_ms, 0.0f, 2000.0f);
@@ -420,12 +509,27 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
         c.scope.toggle_cooldown_ms = clampf(c.scope.toggle_cooldown_ms, 20.0f, 2000.0f);
         c.scope.hold_ms = clampf(c.scope.hold_ms, 10.0f, 250.0f);
         c.scope.release_ms = clampf(c.scope.release_ms, 0.0f, 2000.0f);
+        c.scope.manual_override_ms = clampf(c.scope.manual_override_ms, 50.0f, 5000.0f);
         c.triggerbot.delay_ms = clampf(c.triggerbot.delay_ms, 0.0f, 1000.0f);
         c.triggerbot.hold_ms = clampf(c.triggerbot.hold_ms, 5.0f, 500.0f);
         c.triggerbot.cooldown_ms = clampf(c.triggerbot.cooldown_ms, 0.0f, 2000.0f);
         c.triggerbot.max_distance_m = clampf(c.triggerbot.max_distance_m, 0.0f, 500.0f);
         c.triggerbot.min_hitchance = clampf(c.triggerbot.min_hitchance, 0.0f, 1.0f);
         c.triggerbot.accuracy_zero = clampf(c.triggerbot.accuracy_zero, 0.001f, 10.0f);
+        {
+            KeyBindings kb;
+            std::string kerr;
+            if (!parse_key_bindings(c.keys.aim, c.keys.aim_mode, c.keys.triggerbot, c.keys.triggerbot_mode,
+                                    c.keys.panic, kb, kerr)) {
+                log_warn("config ....... keys invalidas (" + kerr + "); usando defaults de tecla");
+                c.keys.aim = "xbutton2";
+                c.keys.aim_mode = "hold";
+                c.keys.triggerbot = "xbutton1";
+                c.keys.triggerbot_mode = "hold";
+                c.keys.panic = "end";
+            }
+        }
+        c.version = 4;
         out = std::move(c);
         return true;
     } catch (const std::exception& e) {
@@ -450,7 +554,12 @@ bool save_config(const std::filesystem::path& path, const Config& cfg, std::stri
                     {"hysteresis_margin_deg", cfg.aim.target.hysteresis_margin_deg},
                     {"distance_switch_ratio", cfg.aim.target.distance_switch_ratio},
                     {"hp_switch_margin", cfg.aim.target.hp_switch_margin},
-                    {"ignore_teammates", cfg.aim.target.ignore_teammates}};
+                    {"ignore_teammates", cfg.aim.target.ignore_teammates},
+                    {"visible_only", cfg.aim.target.visible_only},
+                    {"visibility_grace_ms", cfg.aim.target.visibility_grace_ms},
+                    {"max_distance_m", cfg.aim.target.max_distance_m},
+                    {"bone_mix", cfg.aim.target.bone_mix_enabled},
+                    {"bone_mix_distance_bias", cfg.aim.target.bone_mix_distance_bias}};
         j["mouse"] = {{"sensitivity", cfg.mouse.sensitivity},
                       {"m_yaw", cfg.mouse.m_yaw},
                       {"m_pitch", cfg.mouse.m_pitch},
@@ -466,6 +575,14 @@ bool save_config(const std::filesystem::path& path, const Config& cfg, std::stri
         j["humanizer"] = {{"seed", cfg.humanizer.seed},
                           {"lost_grace_ms", cfg.humanizer.lost_grace_ms},
                           {"correction_gain", cfg.humanizer.correction_gain},
+                          {"correction_tau_ms", cfg.humanizer.correction_tau_ms},
+                          {"duration_jitter_pct", cfg.humanizer.duration_jitter_pct},
+                          {"arc_pct", cfg.humanizer.arc_pct},
+                          {"lock_stop_only", cfg.humanizer.lock_stop_only},
+                          {"override_enabled", cfg.humanizer.override_enabled},
+                          {"override_residual_deg", cfg.humanizer.override_residual_deg},
+                          {"override_window_ms", cfg.humanizer.override_window_ms},
+                          {"override_pause_ms", cfg.humanizer.override_pause_ms},
                           {"base", params_to_json(cfg.humanizer.base)},
                           {"weapons", weapons}};
         json rcs_weapons = json::object();
@@ -481,14 +598,22 @@ bool save_config(const std::filesystem::path& path, const Config& cfg, std::stri
                       {"zoom", cfg.scope.zoom},
                       {"toggle_cooldown_ms", cfg.scope.toggle_cooldown_ms},
                       {"hold_ms", cfg.scope.hold_ms},
-                      {"release_ms", cfg.scope.release_ms}};
+                      {"release_ms", cfg.scope.release_ms},
+                      {"respect_manual", cfg.scope.respect_manual},
+                      {"manual_override_ms", cfg.scope.manual_override_ms}};
         j["triggerbot"] = {{"enabled", cfg.triggerbot.enabled},
                            {"delay_ms", cfg.triggerbot.delay_ms},
                            {"hold_ms", cfg.triggerbot.hold_ms},
                            {"cooldown_ms", cfg.triggerbot.cooldown_ms},
                            {"max_distance_m", cfg.triggerbot.max_distance_m},
                            {"min_hitchance", cfg.triggerbot.min_hitchance},
-                           {"accuracy_zero", cfg.triggerbot.accuracy_zero}};
+                           {"accuracy_zero", cfg.triggerbot.accuracy_zero},
+                           {"defer_when_user_firing", cfg.triggerbot.defer_when_user_firing}};
+        j["keys"] = {{"aim", cfg.keys.aim},
+                     {"aim_mode", cfg.keys.aim_mode},
+                     {"triggerbot", cfg.keys.triggerbot},
+                     {"triggerbot_mode", cfg.keys.triggerbot_mode},
+                     {"panic", cfg.keys.panic}};
         j["stats"] = {{"dir", cfg.stats.dir}};
         std::ofstream out(path, std::ios::binary | std::ios::trunc);
         if (!out) {

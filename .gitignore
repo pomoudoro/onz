@@ -15,6 +15,7 @@ __pycache__/
 
 # local/runtime
 /config/local.json
+/config/local.json.bak
 /logs/
 /stats/
 *.log

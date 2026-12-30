@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "aim": {
     "enabled": true,
     "tick_hz": 125.0,
@@ -11,7 +11,12 @@
     "hysteresis_margin_deg": 0.75,
     "distance_switch_ratio": 0.85,
     "hp_switch_margin": 15,
-    "ignore_teammates": true
+    "ignore_teammates": true,
+    "visible_only": true,
+    "visibility_grace_ms": 100.0,
+    "max_distance_m": 0.0,
+    "bone_mix": true,
+    "bone_mix_distance_bias": false
   },
   "mouse": {
     "sensitivity": 2.0,
@@ -49,7 +54,7 @@
         "ease": 4.2,
         "jitter_deg": 0.32,
         "overshoot_pct": 2.0,
-        "stop_radius_deg": 0.10,
+        "stop_radius_deg": 0.1,
         "miss_pct": 0.0,
         "move_time_base_ms": 58.0,
         "move_time_per_deg_ms": 13.5,
@@ -61,9 +66,9 @@
         "reaction_min_ms": 150.0,
         "reaction_max_ms": 300.0,
         "ease": 4.4,
-        "jitter_deg": 0.30,
+        "jitter_deg": 0.3,
         "overshoot_pct": 1.8,
-        "stop_radius_deg": 0.10,
+        "stop_radius_deg": 0.1,
         "miss_pct": 0.0,
         "move_time_base_ms": 58.0,
         "move_time_per_deg_ms": 13.8,
@@ -119,14 +124,22 @@
         "ease": 4.2,
         "jitter_deg": 0.22,
         "overshoot_pct": 1.5,
-        "stop_radius_deg": 0.10,
+        "stop_radius_deg": 0.1,
         "miss_pct": 0.0,
         "move_time_base_ms": 62.0,
         "move_time_per_deg_ms": 15.0,
         "move_time_min_ms": 70.0,
         "move_time_max_ms": 220.0
       }
-    }
+    },
+    "correction_tau_ms": 35.0,
+    "duration_jitter_pct": 12.0,
+    "arc_pct": 10.0,
+    "lock_stop_only": true,
+    "override_enabled": true,
+    "override_residual_deg": 0.25,
+    "override_window_ms": 80.0,
+    "override_pause_ms": 300.0
   },
   "rcs": {
     "enabled": true,
@@ -147,7 +160,9 @@
     "zoom": 1,
     "toggle_cooldown_ms": 300.0,
     "hold_ms": 50.0,
-    "release_ms": 250.0
+    "release_ms": 250.0,
+    "respect_manual": true,
+    "manual_override_ms": 1500.0
   },
   "triggerbot": {
     "enabled": false,
@@ -155,8 +170,16 @@
     "hold_ms": 25.0,
     "cooldown_ms": 120.0,
     "max_distance_m": 60.0,
-    "min_hitchance": 0.70,
-    "accuracy_zero": 0.25
+    "min_hitchance": 0.7,
+    "accuracy_zero": 0.25,
+    "defer_when_user_firing": true
+  },
+  "keys": {
+    "aim": "xbutton2",
+    "aim_mode": "hold",
+    "triggerbot": "xbutton1",
+    "triggerbot_mode": "hold",
+    "panic": "end"
   },
   "stats": {
     "dir": "stats"

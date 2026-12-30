@@ -1,9 +1,12 @@
-# ONZ Hub — onboarding, tray, updater assinado e instalador (S2.3)
+# ONZ Hub — onboarding, tray, updater assinado e instalador (S2.3 + refinamentos v0.2)
 
 `onz-hub` é o launcher do ONZ em **Tauri 2** (Rust + WebView2, UI estática em
 `hub/ui/`). Ele cobre o fluxo de onboarding do plano S2.3:
 **instalar → checar build → offsets → iniciar CS2 → anexar**, com tray, updater
-assinado e instalador Inno Setup `ONZ-Setup-<ver>.exe`.
+assinado e instalador Inno Setup `ONZ-Setup-<ver>.exe`. Desde os refinamentos
+v0.2 (config v4) o hub também edita as seções novas (mira/visibilidade, humanizer
++ override, RCS, scope com override manual, triggerbot, teclas & panic) e aplica
+presets por público (`casual`, `pro`, `streamer`, `rage`).
 
 O contrato read-only continua no `onz-core`: o hub apenas orquestra processos e
 arquivos; não abre o jogo, não lê memória e não envia input.
@@ -16,6 +19,7 @@ arquivos; não abre o jogo, não lê memória e não envia input.
 ├─ bin\onz-core.exe
 ├─ bin\onz-panel.exe
 ├─ config\default.json
+├─ config\presets\{casual,pro,streamer,rage}.json
 ├─ offsets\builds\27459479\{build.json, offsets.json, schema_fields.json}
 ├─ LICENSE
 ├─ README.md
@@ -41,6 +45,8 @@ logs no Explorer.
 | 04 Anexar | `attach` | Cria evento Win32 `Local\ONZ_Stop_<pid>_<nanos>`, lança `onz-core.exe --run --stop-event <nome>` e `onz-panel.exe`, com stdout/stderr nos logs. |
 | 04 Desanexar | `detach` | Sinaliza o evento; o core sai do loop, solta botões (`release_buttons` + `mouse.release_all()`) e grava stats; fallback `kill` após 2,5 s; `onz-panel` é encerrado. |
 | 05 Updater | `check_update` / `install_update` | Consulta o endpoint configurado do `tauri-plugin-updater`; baixa o instalador com verificação minisign e executa o Inno Setup em modo silencioso. |
+| Configuração | `get_config` / `save_config` | Lê `default.json` + `local.json` mesclados (sempre em v4, com `presets[]` embutidos) e grava o local de forma atômica com backup `local.json.bak`. |
+| Presets | `apply_preset` | Valida o nome (`[A-Za-z0-9_-]`), carrega `config/presets/<nome>.json`, valida contra o esquema v4 e grava em `config/local.json` (backup `.bak`). |
 | Acesso rápido | `open_path` | Abre raiz, config, offsets ou logs no Explorer. |
 
 O fechamento da janela esconde para o **tray** (menu: Abrir ONZ Hub, Jogar agora
@@ -54,6 +60,42 @@ O fechamento da janela esconde para o **tray** (menu: Abrir ONZ Hub, Jogar agora
 `WaitForSingleObject(h, 0)`; ao sinalizar, `--run` solta os botões, loga
 `parada ........ solicitada pelo hub; soltando botoes`, fecha o handle e grava a
 sessão. Sem o evento (ou se ele não existir) o comportamento antigo permanece.
+
+## Configuração v4, presets e UI
+
+A UI tem três abas: **Início** (passos 01–05, status da sessão e atividade),
+**Configuração** (editor completo) e **Diagnóstico** (tiles de engajamentos,
+prova, override humano, segurança, visibilidade, ossos + log).
+
+- **Editor v4:** cards Mira (enabled, tick, lead, FOV, osso, alvo, histerese,
+  `visible_only`, `visibility_grace_ms`, `max_distance_m`, `bone_mix`,
+  `bone_mix_distance_bias`, ignore_teammates), Humanizer (base + perfis por arma,
+  `correction_tau_ms`, `duration_jitter_pct`, `arc_pct`, `lock_stop_only` e bloco
+  `override_*`), RCS, Scope (`mode`, `zoom`, cooldown/hold/release,
+  `respect_manual`, `manual_override_ms`), Triggerbot (inclui
+  `defer_when_user_firing`), Teclas & panic (com datalist dos nomes aceitos),
+  Presets, Arquivo e Mouse.
+- **Validação:** `validate_config` no backend espelha o core — `version: 4`,
+  ranges do plano (ex.: `aim.tick_hz` 10..500, `humanizer.correction_tau_ms`
+  1..200, `scope.toggle_cooldown_ms` 20..2000, `triggerbot.delay_ms` 0..1000,
+  `min_hitchance` 0..1) e `validate_key_bindings` com as mesmas regras de
+  `parse_key_name`/`parse_key_bindings` (rejeita `lbutton`/`rbutton`, exige modo
+  `always` quando a tecla é `always`, panic sem `always`).
+- **Merge e migração:** `read_config_view` lê o JSON local e mescla sobre os
+  defaults v4; um `local.json` antigo (v1/v2/v3) continua abrindo e aparece como
+  `config v4 · local`. `config_summary_from_value` alimenta os chips da aba
+  Início (fov, rcs, scope, trigger, visível, mix de ossos, tick).
+- **Presets:** o select da aba Configuração lista os 4 presets lidos de
+  `config/presets/` (com label, descrição e config completa). **Carregar no
+  formulário** preenche o editor sem gravar (o usuário revisa e salva);
+  **Aplicar e salvar** chama `apply_preset`, atualiza `config/local.json` com
+  backup e recarrega a UI. O preset `rage` usa `always` em mira/triggerbot e
+  `visible_only=false`; os demais usam `xbutton2`/`xbutton1` em `hold` e panic
+  `end`.
+- **Stats v3:** `SessionSummary`/`read_session_summary` expõem os contadores
+  novos (`key_release`, `focus`, `panic`, `override`, `visibility`,
+  `bone_ticks`, `scope_manual_overrides`, `trigger_denied_weapon`,
+  `trigger_denied_user`), mostrados nos tiles do Diagnóstico.
 
 ## Feed de offsets assinado (opcional)
 
@@ -156,12 +198,14 @@ $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<senha>"
 - x64 (`ArchitecturesAllowed=x64compatible`), Windows 10+;
 - português do Brasil + inglês; wizard moderno; licença GPL-3.0 exibida;
 - atalhos no Menu Iniciar e opção de atalho na área de trabalho;
-- instala hub, bin, config default, offsets 27459479, LICENSE e README;
+- instala hub, bin, config default, presets (`config\presets\*.json`), offsets
+  27459479, LICENSE e README;
 - **não** inclui `config/local.json` nem `stats/`, então atualizações preservam
   config calibrada e estatísticas do usuário; o instalador sobrescreve
-  `config/default.json` e os binários;
-- desinstalador remove os arquivos instalados, `config/local.json` e `stats/`,
-  além dos diretórios vazios.
+  `config/default.json`, os presets e os binários;
+- desinstalador remove os arquivos instalados, `config/local.json`,
+  `config/local.json.bak` e `stats/`, além dos diretórios vazios (incluindo
+  `config\presets`).
 
 Compilar (o `tools/package_release.ps1` localiza o ISCC automaticamente):
 
@@ -208,13 +252,15 @@ cargo test --release --manifest-path hub\src-tauri\Cargo.toml verifies_manifest
 |---|---|
 | `onz-core --verify --soak 2` (repo, 0.2.0) | gate disco/runtime ok, 7/7 PASS, `SMOKE OK` |
 | `--stop-event` no `--dry-run` (evento nomeado sinalizado) | saiu em ~14 ms com release de botões |
-| `cargo test --release` no hub | 5/5 PASS: manifesto válido/adulterado/chave errada, feed HTTP local baixa+valida sha256+grava, paths `..`/absolutos recusados, build 27459479 detectada, e assinatura real (`ONZ_TEST_SIGNED_MANIFEST`) conferida contra a pubkey embutida |
+| `cargo test --release` no hub (com `ONZ_TEST_SIGNED_MANIFEST`) | **8/8 PASS**: manifesto válido/adulterado/chave errada, feed HTTP local baixa+valida sha256+grava, paths `..`/absolutos recusados, build 27459479 detectada, assinatura real conferida contra a pubkey embutida, validação do config v4 (aceita default, rejeita valores/bindings inválidos), presets v4 válidos + migração de `local.json` antigo, escrita atômica do local com backup `.bak` |
 | `tools/sign_offsets_feed.py` | pubkey `6d92ad40…`, build 27459479, 3 arquivos assinados |
-| `tools/package_release.ps1 -SignUpdate` | stage 10 arquivos/14,7 MB; `ONZ-Setup-0.2.0.exe` 5,2 MB; `.sig` + `latest.json` gerados; pubkey do config == `.pub` do par; `signature` do `latest.json` == `.sig` |
-| Instalação silenciosa em dir temp | exit 0; layout completo (`onz-hub.exe`, `bin/onz-core.exe`, `bin/onz-panel.exe`, `config/default.json`, `offsets/builds/27459479/*`, LICENSE, README, unins000) |
+| `tools/package_release.ps1 -SignUpdate` | stage 14 arquivos/15,0 MB (inclui `config\presets\*.json`); `ONZ-Setup-0.2.0.exe` 5,3 MB; `.sig` + `latest.json` gerados; `signature` do `latest.json` == `.sig` |
+| Instalação silenciosa em dir temp (v4/presets) | exit 0; layout completo (`onz-hub.exe`, `bin/onz-core.exe`, `bin/onz-panel.exe`, `config/default.json`, `config/presets/{casual,pro,streamer,rage}.json`, `offsets/builds/27459479/*`, LICENSE, README, unins000) |
 | `onz-core.exe --version` instalado | `onz-core 0.2.0` |
 | `onz-core.exe --verify --soak 1` a partir do layout instalado | gate + offsets resolvidos na instalação, 7/7 PASS, `SMOKE OK` |
+| `onz-core.exe --dry-run --preset casual --duration 2` no layout instalado | preset resolvido em `config\presets\casual.json`; 245 ticks, 0 falhas de leitura, `osso=head visivel=sim`, 0 sends (dry-run) |
 | Reinstalação silenciosa sobre instalação existente | exit 0; `stats/last-session.json` preservado |
+| QA visual da UI v4 (4ª build do hub, 30/12) | abas Início (cards 01–05, Sessão, Atividade, chip `config v4 · local`), Configuração (todos os cards v4 + select de 4 presets) e Diagnóstico (tiles de engajamentos/prova/override/segurança/visibilidade/ossos + log) conferidas em tela; as capturas antigas da 1ª build (`qa-hub-01..05`) foram removidas do repo |
 | Hub instalado: `check_build` com CS2 em partida (pid 17320) | `build validada em runtime: Build 27459479 validada em disco + runtime (attach read-only ok)` — ver `docs/validation/hub-s2.3-installed-build.png` |
 | Hub instalado: anexar | `onz-core` + `onz-panel` vivos; core logou `attach ....... ok pid 17320`, `acesso 0x1010`, `runtime gate . build ok signOnState=6`, `modo=live`, guarda de foco; UI `ANEXADO` — ver `hub-s2.3-attached.png` |
 | Hub instalado: desanexar | core logou `parada ........ solicitada pelo hub; soltando botoes`, encerrou sessão de 24,6 s/3070 ticks/0 falhas de leitura, 0 sends (CS2 desfocado/suprimido), gravou stats; core e panel encerrados, hub permaneceu |
@@ -252,5 +298,6 @@ hub/src-tauri/icons/*                   ícones gerados de hub/app-icon.png
 installer/onz.iss                       instalador Inno Setup per-user
 tools/package_release.ps1               build + stage + ISCC + assinatura/latest.json
 tools/sign_offsets_feed.py              manifesto Ed25519 do feed de offsets
-docs/validation/hub-s2.3-*.png          capturas da UI instalada
+docs/validation/hub-s2.3-*.png          capturas da UI instalada (S2.3)
+docs/checklist-melhorias.md             checklist do lote v0.2/config v4 (core, hub, presets, testes, pacote)
 ```

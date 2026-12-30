@@ -51,6 +51,8 @@ struct ScopeSettings {
     float toggle_cooldown_ms = 300.0f;  // CS2 ignora 2o toggle < ~255ms depois do primeiro
     float hold_ms = 50.0f;              // RIGHTDOWN->RIGHTUP; CS2 aplica o zoom na soltura
     float release_ms = 250.0f;       // debounce antes de desfazer a luneta sem alvo
+    bool respect_manual = true;      // respeita zoom escolhido manualmente pelo usuario
+    float manual_override_ms = 1500.0f;  // quanto tempo nao briga com o zoom manual
 };
 
 struct TriggerbotSettings {
@@ -61,6 +63,15 @@ struct TriggerbotSettings {
     float max_distance_m = 60.0f;   // 0 = sem limite
     float min_hitchance = 0.70f;    // 0..1
     float accuracy_zero = 0.25f;    // m_fAccuracyPenalty que zera o hitchance aproximado
+    bool defer_when_user_firing = true;  // nao injeta clique se o botao esquerdo fisico esta pressionado
+};
+
+struct KeySettings {
+    std::string aim = "xbutton2";
+    std::string aim_mode = "hold";
+    std::string triggerbot = "xbutton1";
+    std::string triggerbot_mode = "hold";
+    std::string panic = "end";
 };
 
 struct StatsSettings {
@@ -68,13 +79,14 @@ struct StatsSettings {
 };
 
 struct Config {
-    int version = 3;
+    int version = 4;
     AimSettings aim;
     MouseSettings mouse;
     HumanizerConfig humanizer;
     RcsSettings rcs;
     ScopeSettings scope;
     TriggerbotSettings triggerbot;
+    KeySettings keys;
     StatsSettings stats;
 };
 
@@ -87,6 +99,9 @@ std::filesystem::path resolve_config_path(const std::filesystem::path& exe_dir, 
 // Caminho para gravacao (--calibrate): override > ONZ_CONFIG > config/local.json.
 std::filesystem::path resolve_write_config_path(const std::filesystem::path& exe_dir, const std::filesystem::path& cwd,
                                                 const std::string& override_path);
+// Resolve um preset por nome (config/presets/<nome>.json) ou caminho direto.
+std::filesystem::path resolve_preset_path(const std::filesystem::path& exe_dir, const std::filesystem::path& cwd,
+                                          const std::string& name);
 bool load_config(const std::filesystem::path& path, Config& out, std::string& err);
 bool save_config(const std::filesystem::path& path, const Config& cfg, std::string& err);
 

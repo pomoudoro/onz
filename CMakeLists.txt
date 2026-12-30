@@ -29,6 +29,7 @@ add_executable(onz-core
   src/core/aim/aim.cpp
   src/core/assist/assist.cpp
   src/core/human/human.cpp
+  src/core/input/keys.cpp
   src/core/config/config.cpp
   src/core/stats/stats.cpp
   src/core/session/session.cpp
@@ -77,6 +78,7 @@ add_executable(onz-panel
   src/core/entities/entities.cpp
   src/core/target/target.cpp
   src/core/human/human.cpp
+  src/core/input/keys.cpp
   src/core/config/config.cpp
   src/core/stats/stats.cpp
   src/core/aim/aim.cpp
@@ -115,3 +117,53 @@ target_link_libraries(onz-panel PRIVATE
 set_target_properties(onz-panel PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
+
+enable_testing()
+
+add_executable(onz_tests
+  tests/core_tests.cpp
+  src/core/common.cpp
+  src/core/mem/mem.cpp
+  src/core/offsets/offsets.cpp
+  src/core/entities/entities.cpp
+  src/core/target/target.cpp
+  src/core/aim/aim.cpp
+  src/core/assist/assist.cpp
+  src/core/human/human.cpp
+  src/core/input/keys.cpp
+  src/core/config/config.cpp
+  src/core/stats/stats.cpp
+)
+
+target_include_directories(onz_tests PRIVATE
+  src
+  third_party
+)
+
+target_compile_definitions(onz_tests PRIVATE
+  WIN32_LEAN_AND_MEAN
+  NOMINMAX
+  UNICODE
+  _UNICODE
+  ONZ_VERSION="${PROJECT_VERSION}"
+  ONZ_SOURCE_DIR="${CMAKE_SOURCE_DIR}"
+)
+
+target_compile_options(onz_tests PRIVATE
+  /W4
+  /permissive-
+  /utf-8
+  /Zc:__cplusplus
+  /EHsc
+)
+
+target_link_libraries(onz_tests PRIVATE
+  bcrypt
+  user32
+)
+
+set_target_properties(onz_tests PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+)
+
+add_test(NAME onz_core_tests COMMAND onz_tests)

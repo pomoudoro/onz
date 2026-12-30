@@ -109,6 +109,13 @@ Copy-Item $hubExe (Join-Path $stage 'onz-hub.exe')
 Copy-Item $core (Join-Path $stage 'bin\onz-core.exe')
 Copy-Item $panel (Join-Path $stage 'bin\onz-panel.exe')
 Copy-Item $defaultCfg (Join-Path $stage 'config\default.json')
+$presetsDir = Join-Path $repo 'config\presets'
+if (Test-Path $presetsDir) {
+  New-Item -ItemType Directory -Force -Path (Join-Path $stage 'config\presets') | Out-Null
+  Get-ChildItem $presetsDir -Filter *.json -File | ForEach-Object {
+    Copy-Item $_.FullName (Join-Path $stage 'config\presets')
+  }
+}
 Get-ChildItem $offsetsBuild -Filter *.json -File | ForEach-Object {
   Copy-Item $_.FullName (Join-Path $stage 'offsets\builds\27459479')
 }

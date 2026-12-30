@@ -24,140 +24,544 @@
         <span class="pill" id="pill-build">build —</span>
         <span class="pill" id="pill-cs2">CS2 —</span>
         <span class="version" id="hub-version">hub v—</span>
+        <button class="btn ghost sm" data-action="quit" title="Encerra o hub, solta botões e fecha o core">Sair</button>
       </div>
     </header>
 
-    <div class="layout">
-      <main class="steps">
-        <section class="card step" id="step-install">
-          <div class="step-head">
-            <span class="step-num">01</span>
-            <div>
-              <h2>Instalação</h2>
-              <p>Componentes do pacote ONZ no diretório atual.</p>
-            </div>
-            <span class="badge" data-badge="install">—</span>
-          </div>
-          <div class="kv">
-            <div><span>onz-core</span><b id="core-path">—</b></div>
-            <div><span>onz-panel</span><b id="panel-path">—</b></div>
-            <div><span>raiz</span><b id="root-path">—</b></div>
-          </div>
-          <div class="actions">
-            <button class="btn ghost" data-action="open-root">Abrir pasta</button>
-          </div>
-        </section>
+    <nav class="tabs" role="tablist" aria-label="Seções do hub">
+      <button class="tab active" role="tab" aria-selected="true" data-tab="inicio" id="tab-inicio">Início</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="config" id="tab-config">Configuração</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="diag" id="tab-diag">Diagnóstico</button>
+      <span class="tab-note" id="tab-note">read-only · GPL-3.0</span>
+    </nav>
 
-        <section class="card step" id="step-build">
-          <div class="step-head">
-            <span class="step-num">02</span>
-            <div>
-              <h2>Build &amp; offsets</h2>
-              <p>Gate em duas pontas: hashes em disco + dwBuildNumber/signOnState em runtime.</p>
-            </div>
-            <span class="badge" data-badge="build">—</span>
-          </div>
-          <div class="kv">
-            <div><span>build alvo</span><b id="build-target">27459479</b></div>
-            <div><span>patch</span><b id="build-patch">—</b></div>
-            <div><span>dwBuildNumber</span><b id="build-dw">—</b></div>
-            <div><span>offsets</span><b id="offsets-count">—</b></div>
-          </div>
-          <div class="actions">
-            <button class="btn" data-action="check-build">Checar build</button>
-            <button class="btn ghost" data-action="sync-offsets">Sincronizar offsets</button>
-          </div>
-          <details class="advanced">
-            <summary>Feed assinado de offsets (opcional)</summary>
-            <input id="feed-url" type="url" spellcheck="false" placeholder="https://.../offsets-manifest.json — vazio usa os offsets incluídos">
-          </details>
-        </section>
+    <!-- ============================== INÍCIO ============================== -->
+    <main class="view" id="view-inicio" role="tabpanel" aria-labelledby="tab-inicio">
+      <section class="hero card" id="hero">
+        <div class="hero-copy">
+          <span class="eyebrow" id="hero-eyebrow">STATUS</span>
+          <h1 id="hero-title">Carregando…</h1>
+          <p id="hero-sub">Lendo estado do pacote ONZ…</p>
+        </div>
+        <div class="hero-actions">
+          <button class="btn accent lg" data-action="play" id="btn-play">Jogar agora</button>
+          <button class="btn ghost" data-action="detach" id="btn-detach">Desanexar</button>
+          <button class="btn ghost" data-action="launch-cs2" id="btn-launch">Iniciar CS2</button>
+        </div>
+      </section>
 
-        <section class="card step" id="step-cs2">
-          <div class="step-head">
-            <span class="step-num">03</span>
-            <div>
-              <h2>CS2</h2>
-              <p>Abra o jogo e entre em um mapa de treino com bots.</p>
+      <div class="grid-2">
+        <div class="col">
+          <section class="card step" id="step-install">
+            <div class="step-head">
+              <span class="step-num">01</span>
+              <div>
+                <h2>Instalação</h2>
+                <p>Componentes do pacote ONZ nesta instalação.</p>
+              </div>
+              <span class="badge" data-badge="install">—</span>
             </div>
-            <span class="badge" data-badge="cs2">—</span>
-          </div>
-          <div class="kv">
-            <div><span>processo</span><b id="cs2-status">—</b></div>
-            <div><span>pids</span><b id="cs2-pids">—</b></div>
-          </div>
-          <div class="actions">
-            <button class="btn" data-action="launch-cs2">Iniciar CS2</button>
-          </div>
-        </section>
-
-        <section class="card step" id="step-attach">
-          <div class="step-head">
-            <span class="step-num">04</span>
-            <div>
-              <h2>Anexar</h2>
-              <p>Core read-only + overlay ESP. Os botões são soltos ao desanexar/sair.</p>
+            <div class="kv">
+              <div><span>onz-core</span><b id="core-path">—</b></div>
+              <div><span>onz-panel</span><b id="panel-path">—</b></div>
+              <div><span>raiz</span><b id="root-path">—</b></div>
             </div>
-            <span class="badge" data-badge="attach">—</span>
-          </div>
-          <div class="kv">
-            <div><span>onz-core</span><b id="core-status">—</b></div>
-            <div><span>onz-panel</span><b id="panel-status">—</b></div>
-            <div><span>config</span><b id="config-status">—</b></div>
-          </div>
-          <div class="actions">
-            <button class="btn accent" data-action="play" id="btn-play">Jogar agora</button>
-            <button class="btn danger" data-action="detach">Desanexar</button>
-          </div>
-        </section>
-
-        <section class="card step" id="step-update">
-          <div class="step-head">
-            <span class="step-num">05</span>
-            <div>
-              <h2>Atualizações</h2>
-              <p>Updater Tauri 2 assinado (minisign/Ed25519) via GitHub Releases.</p>
+            <div class="actions">
+              <button class="btn ghost sm" data-action="open-root">Abrir pasta</button>
+              <button class="btn ghost sm" data-action="open-config">Config</button>
+              <button class="btn ghost sm" data-action="open-offsets">Offsets</button>
+              <button class="btn ghost sm" data-action="open-logs">Logs</button>
             </div>
-            <span class="badge" data-badge="update">—</span>
-          </div>
-          <div class="kv">
-            <div><span>versão atual</span><b id="update-current">—</b></div>
-            <div><span>canal</span><b>GitHub Releases · latest.json</b></div>
-          </div>
-          <div class="actions">
-            <button class="btn ghost" data-action="check-update">Verificar atualização</button>
-            <button class="btn accent" data-action="install-update" id="btn-install-update" hidden>Instalar atualização</button>
-          </div>
-        </section>
-      </main>
+          </section>
 
-      <aside class="side">
-        <section class="card terminal">
-          <div class="term-head">
-            <span>ATIVIDADE</span>
-            <span class="term-dot"></span>
-          </div>
-          <div id="activity" class="term-body" aria-live="polite"></div>
-        </section>
-        <section class="card shortcuts">
-          <h3>Acesso rápido</h3>
-          <button class="linkbtn" data-action="open-config">Abrir pasta do config</button>
-          <button class="linkbtn" data-action="open-offsets">Abrir pasta de offsets</button>
-          <button class="linkbtn" data-action="open-logs">Abrir logs</button>
-        </section>
-        <section class="card contract">
-          <h3>Contrato B1</h3>
-          <p>Leitura externa <b>PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION</b> + <b>ReadProcessMemory</b>. Sem escrita em memória, sem injeção, sem hook, sem driver.</p>
-          <p>Mira por mouse relativo com humanizer; RCS/scope/triggerbot pelo mesmo contrato. GPL-3.0.</p>
-        </section>
-      </aside>
-    </div>
+          <section class="card step" id="step-build">
+            <div class="step-head">
+              <span class="step-num">02</span>
+              <div>
+                <h2>Build &amp; offsets</h2>
+                <p>Gate em duas pontas: hashes em disco + dwBuildNumber/signOnState em runtime.</p>
+              </div>
+              <span class="badge" data-badge="build">—</span>
+            </div>
+            <div class="kv cols-2">
+              <div><span>build alvo</span><b id="build-target">27459479</b></div>
+              <div><span>patch</span><b id="build-patch">—</b></div>
+              <div><span>dwBuildNumber</span><b id="build-dw">—</b></div>
+              <div><span>offsets</span><b id="offsets-count">—</b></div>
+            </div>
+            <div class="actions">
+              <button class="btn" data-action="check-build">Checar build</button>
+              <button class="btn ghost" data-action="sync-offsets">Sincronizar offsets</button>
+            </div>
+            <details class="advanced">
+              <summary>Feed assinado de offsets (opcional)</summary>
+              <input id="feed-url" type="url" spellcheck="false" placeholder="https://.../offsets-manifest.json — vazio usa os offsets incluídos">
+            </details>
+          </section>
+
+          <section class="card step" id="step-update">
+            <div class="step-head">
+              <span class="step-num">05</span>
+              <div>
+                <h2>Atualizações</h2>
+                <p>Updater Tauri 2 assinado (minisign/Ed25519) via GitHub Releases.</p>
+              </div>
+              <span class="badge" data-badge="update">—</span>
+            </div>
+            <div class="kv">
+              <div><span>versão atual</span><b id="update-current">—</b></div>
+              <div><span>canal</span><b>GitHub Releases · latest.json</b></div>
+            </div>
+            <div class="actions">
+              <button class="btn ghost" data-action="check-update">Verificar atualização</button>
+              <button class="btn accent" data-action="install-update" id="btn-install-update" hidden>Instalar atualização</button>
+            </div>
+          </section>
+        </div>
+
+        <div class="col">
+          <section class="card step" id="step-cs2">
+            <div class="step-head">
+              <span class="step-num">03</span>
+              <div>
+                <h2>CS2</h2>
+                <p>Abra o jogo e entre em um mapa de treino com bots.</p>
+              </div>
+              <span class="badge" data-badge="cs2">—</span>
+            </div>
+            <div class="kv">
+              <div><span>processo</span><b id="cs2-status">—</b></div>
+              <div><span>pids</span><b id="cs2-pids">—</b></div>
+            </div>
+          </section>
+
+          <section class="card step" id="step-attach">
+            <div class="step-head">
+              <span class="step-num">04</span>
+              <div>
+                <h2>Sessão</h2>
+                <p>Core read-only + overlay ESP. Os botões são soltos ao desanexar/sair.</p>
+              </div>
+              <span class="badge" data-badge="attach">—</span>
+            </div>
+            <div class="kv">
+              <div><span>onz-core</span><b id="core-status">—</b></div>
+              <div><span>onz-panel</span><b id="panel-status">—</b></div>
+              <div><span>config</span><b id="config-status">—</b></div>
+            </div>
+            <div class="chips" id="config-chips" aria-label="Resumo da configuração ativa"></div>
+            <p class="mini-note" id="last-session-line">Nenhuma sessão registrada ainda.</p>
+          </section>
+
+          <section class="card terminal mini" id="activity-card">
+            <div class="term-head">
+              <span>ATIVIDADE</span>
+              <span class="term-tools">
+                <button class="term-btn" data-log="copy" title="Copiar linhas de atividade">copiar</button>
+                <button class="term-btn" data-log="clear" title="Limpar linhas de atividade">limpar</button>
+                <span class="term-dot" aria-hidden="true"></span>
+              </span>
+            </div>
+            <div id="activity" class="term-body" aria-live="polite"></div>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <!-- ============================== CONFIG ============================== -->
+    <main class="view hidden" id="view-config" role="tabpanel" aria-labelledby="tab-config">
+      <div class="grid-cfg">
+        <div class="cfg-cards">
+          <section class="card">
+            <div class="card-head">
+              <h2>Mira</h2>
+              <label class="switch"><input type="checkbox" data-cfg="aim.enabled"><span class="track"></span><span class="switch-label">ativa</span></label>
+            </div>
+            <div class="fields">
+              <label class="field">
+                <span>FOV</span>
+                <input type="range" min="0.5" max="90" step="0.5" data-cfg="aim.fov_deg">
+                <output data-out="aim.fov_deg">—</output>
+              </label>
+              <label class="field">
+                <span>Osso</span>
+                <select data-cfg="aim.bone">
+                  <option value="head">cabeça</option>
+                  <option value="neck">pescoço</option>
+                  <option value="chest">peito</option>
+                </select>
+                <span></span>
+              </label>
+              <label class="field">
+                <span>Seleção</span>
+                <select data-cfg="aim.target">
+                  <option value="crosshair">crosshair (menor FOV)</option>
+                  <option value="distance">mais próximo</option>
+                  <option value="lowest_hp">menor HP</option>
+                </select>
+                <span></span>
+              </label>
+              <label class="field">
+                <span>Lead</span>
+                <input type="range" min="0" max="150" step="5" data-cfg="aim.lead_ms">
+                <output data-out="aim.lead_ms">—</output>
+              </label>
+              <label class="checkline"><input type="checkbox" data-cfg="aim.ignore_teammates"> ignorar aliados</label>
+              <label class="checkline"><input type="checkbox" data-cfg="aim.visible_only"> só alvos vistos pelo jogo (anti-parede)</label>
+              <label class="field">
+                <span>Graça visib.</span>
+                <input type="range" min="0" max="1000" step="10" data-cfg="aim.visibility_grace_ms">
+                <output data-out="aim.visibility_grace_ms">—</output>
+              </label>
+              <label class="field">
+                <span>Dist. máx.</span>
+                <input type="range" min="0" max="500" step="5" data-cfg="aim.max_distance_m">
+                <output data-out="aim.max_distance_m">—</output>
+              </label>
+              <label class="checkline"><input type="checkbox" data-cfg="aim.bone_mix"> mix de ossos (cabeça/pescoço/peito por arma)</label>
+              <label class="checkline"><input type="checkbox" data-cfg="aim.bone_mix_distance_bias"> viés por distância (longe cabeça, perto peito)</label>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h2>Humanizer</h2>
+              <label class="switch"><input type="checkbox" data-cfg="humanizer.override_enabled"><span class="track"></span><span class="switch-label">override humano</span></label>
+            </div>
+            <div class="fields">
+              <label class="field">
+                <span>Tau correção</span>
+                <input type="range" min="5" max="120" step="1" data-cfg="humanizer.correction_tau_ms">
+                <output data-out="humanizer.correction_tau_ms">—</output>
+              </label>
+              <label class="field">
+                <span>Jitter duração</span>
+                <input type="range" min="0" max="50" step="1" data-cfg="humanizer.duration_jitter_pct">
+                <output data-out="humanizer.duration_jitter_pct">—</output>
+              </label>
+              <label class="field">
+                <span>Arco lateral</span>
+                <input type="range" min="0" max="50" step="1" data-cfg="humanizer.arc_pct">
+                <output data-out="humanizer.arc_pct">—</output>
+              </label>
+              <label class="field">
+                <span>Resíduo takeover</span>
+                <input type="range" min="0.05" max="5" step="0.05" data-cfg="humanizer.override_residual_deg">
+                <output data-out="humanizer.override_residual_deg">—</output>
+              </label>
+              <label class="field">
+                <span>Janela takeover</span>
+                <input type="range" min="10" max="500" step="10" data-cfg="humanizer.override_window_ms">
+                <output data-out="humanizer.override_window_ms">—</output>
+              </label>
+              <label class="field">
+                <span>Pausa takeover</span>
+                <input type="range" min="50" max="2000" step="50" data-cfg="humanizer.override_pause_ms">
+                <output data-out="humanizer.override_pause_ms">—</output>
+              </label>
+              <label class="checkline"><input type="checkbox" data-cfg="humanizer.lock_stop_only"> travado = só parar (sem micro-tracking)</label>
+              <p class="mini-note">Tau menor = correção mais seca; jitter/arco só valem para o movimento inicial. Takeover pausa a assistência quando o mouse humano domina.</p>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h2>RCS</h2>
+              <label class="switch"><input type="checkbox" data-cfg="rcs.enabled"><span class="track"></span><span class="switch-label">ativo</span></label>
+            </div>
+            <div class="fields">
+              <label class="field">
+                <span>Força</span>
+                <input type="range" min="0" max="2" step="0.05" data-cfg="rcs.strength">
+                <output data-out="rcs.strength">—</output>
+              </label>
+              <label class="field">
+                <span>Passo máx.</span>
+                <input type="range" min="1" max="45" step="1" data-cfg="rcs.max_step_deg">
+                <output data-out="rcs.max_step_deg">—</output>
+              </label>
+              <label class="field">
+                <span>Cauda</span>
+                <input type="range" min="0" max="2000" step="50" data-cfg="rcs.tail_ms">
+                <output data-out="rcs.tail_ms">—</output>
+              </label>
+              <div class="weapons" aria-label="Armas com RCS">
+                <label class="wchip"><input type="checkbox" data-cfg="rcs.weapons.ak"> AK</label>
+                <label class="wchip"><input type="checkbox" data-cfg="rcs.weapons.m4"> M4</label>
+                <label class="wchip"><input type="checkbox" data-cfg="rcs.weapons.awp"> AWP</label>
+                <label class="wchip"><input type="checkbox" data-cfg="rcs.weapons.ssg"> SSG</label>
+                <label class="wchip"><input type="checkbox" data-cfg="rcs.weapons.pistol"> Pistol</label>
+                <label class="wchip"><input type="checkbox" data-cfg="rcs.weapons.deagle"> Deagle</label>
+              </div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h2>Scope (AWP / SSG)</h2>
+            </div>
+            <div class="fields">
+              <label class="field">
+                <span>Modo</span>
+                <select data-cfg="scope.mode">
+                  <option value="auto">auto</option>
+                  <option value="scope">só com scope</option>
+                  <option value="noscope">noscope</option>
+                </select>
+                <span></span>
+              </label>
+              <label class="field">
+                <span>Zoom</span>
+                <select data-cfg="scope.zoom" data-int="1">
+                  <option value="1">zoom 1</option>
+                  <option value="2">zoom 2</option>
+                </select>
+                <span></span>
+              </label>
+              <label class="field">
+                <span>Cooldown</span>
+                <input type="range" min="20" max="2000" step="10" data-cfg="scope.toggle_cooldown_ms">
+                <output data-out="scope.toggle_cooldown_ms">—</output>
+              </label>
+              <label class="field">
+                <span>Hold</span>
+                <input type="range" min="10" max="250" step="5" data-cfg="scope.hold_ms">
+                <output data-out="scope.hold_ms">—</output>
+              </label>
+              <label class="field">
+                <span>Release</span>
+                <input type="range" min="0" max="2000" step="10" data-cfg="scope.release_ms">
+                <output data-out="scope.release_ms">—</output>
+              </label>
+              <label class="checkline"><input type="checkbox" data-cfg="scope.respect_manual"> respeitar zoom manual do jogador</label>
+              <label class="field">
+                <span>Override manual</span>
+                <input type="range" min="50" max="5000" step="50" data-cfg="scope.manual_override_ms">
+                <output data-out="scope.manual_override_ms">—</output>
+              </label>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h2>Triggerbot</h2>
+              <label class="switch"><input type="checkbox" data-cfg="triggerbot.enabled"><span class="track"></span><span class="switch-label">ligado</span></label>
+            </div>
+            <div class="fields">
+              <label class="field">
+                <span>Delay</span>
+                <input type="range" min="0" max="1000" step="5" data-cfg="triggerbot.delay_ms">
+                <output data-out="triggerbot.delay_ms">—</output>
+              </label>
+              <label class="field">
+                <span>Hold</span>
+                <input type="range" min="5" max="500" step="5" data-cfg="triggerbot.hold_ms">
+                <output data-out="triggerbot.hold_ms">—</output>
+              </label>
+              <label class="field">
+                <span>Cooldown</span>
+                <input type="range" min="0" max="2000" step="10" data-cfg="triggerbot.cooldown_ms">
+                <output data-out="triggerbot.cooldown_ms">—</output>
+              </label>
+              <label class="field">
+                <span>Distância</span>
+                <input type="range" min="0" max="500" step="5" data-cfg="triggerbot.max_distance_m">
+                <output data-out="triggerbot.max_distance_m">—</output>
+              </label>
+              <label class="field">
+                <span>Hitchance mín.</span>
+                <input type="range" min="0" max="1" step="0.01" data-cfg="triggerbot.min_hitchance">
+                <output data-out="triggerbot.min_hitchance">—</output>
+              </label>
+              <label class="field">
+                <span>Accuracy zero</span>
+                <input type="range" min="0.01" max="10" step="0.01" data-cfg="triggerbot.accuracy_zero">
+                <output data-out="triggerbot.accuracy_zero">—</output>
+              </label>
+              <label class="checkline"><input type="checkbox" data-cfg="triggerbot.defer_when_user_firing"> não clicar se o botão esquerdo físico estiver pressionado</label>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h2>Teclas &amp; panic</h2>
+            </div>
+            <div class="fields">
+              <label class="field">
+                <span>Mira</span>
+                <input type="text" data-cfg="keys.aim" list="keynames" spellcheck="false" placeholder="xbutton2">
+                <span></span>
+              </label>
+              <label class="field">
+                <span>Modo mira</span>
+                <select data-cfg="keys.aim_mode">
+                  <option value="hold">hold (segurar)</option>
+                  <option value="toggle">toggle</option>
+                  <option value="always">always (sempre)</option>
+                </select>
+                <span></span>
+              </label>
+              <label class="field">
+                <span>Triggerbot</span>
+                <input type="text" data-cfg="keys.triggerbot" list="keynames" spellcheck="false" placeholder="xbutton1">
+                <span></span>
+              </label>
+              <label class="field">
+                <span>Modo trigger</span>
+                <select data-cfg="keys.triggerbot_mode">
+                  <option value="hold">hold (segurar)</option>
+                  <option value="toggle">toggle</option>
+                  <option value="always">always (sempre)</option>
+                </select>
+                <span></span>
+              </label>
+              <label class="field">
+                <span>Panic</span>
+                <input type="text" data-cfg="keys.panic" list="keynames" spellcheck="false" placeholder="end">
+                <span></span>
+              </label>
+              <p class="mini-note">Aceita <code>xbutton1</code>/<code>xbutton2</code> (x1/x2/mouse4/mouse5), <code>end</code>, <code>f1</code>–<code>f16</code>, letras, etc. Botões esquerdo/direito do mouse são reservados. <code>always</code> exige modo <code>always</code>; panic alterna e desarma tudo.</p>
+              <datalist id="keynames">
+                <option value="xbutton2"></option>
+                <option value="xbutton1"></option>
+                <option value="mbutton"></option>
+                <option value="end"></option>
+                <option value="home"></option>
+                <option value="insert"></option>
+                <option value="pgup"></option>
+                <option value="pgdn"></option>
+                <option value="f8"></option>
+                <option value="f9"></option>
+                <option value="capslock"></option>
+                <option value="always"></option>
+              </datalist>
+            </div>
+          </section>
+        </div>
+
+        <div class="col cfg-side">
+          <section class="card">
+            <div class="card-head">
+              <h2>Presets</h2>
+              <span class="badge" id="preset-badge">—</span>
+            </div>
+            <div class="fields">
+              <label class="field">
+                <span>Perfil</span>
+                <select id="preset-select"></select>
+                <span></span>
+              </label>
+            </div>
+            <p class="mini-note" id="preset-desc">—</p>
+            <div class="actions">
+              <button class="btn ghost sm" data-action="load-preset">Carregar no formulário</button>
+              <button class="btn accent sm" data-action="apply-preset">Aplicar e salvar</button>
+            </div>
+            <p class="mini-note">“Aplicar e salvar” grava o preset em <code>config/local.json</code> (mantém backup).</p>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <h2>Arquivo</h2>
+              <span class="badge" id="cfg-dirty-badge">salvo</span>
+            </div>
+            <div class="kv">
+              <div><span>origem</span><b id="cfg-source">—</b></div>
+              <div><span>caminho</span><b id="cfg-path">—</b></div>
+            </div>
+            <p class="mini-note" id="cfg-note">Salvar grava em <code>config/local.json</code> (mantém backup <code>.bak</code>) e não altera o <code>default.json</code>.</p>
+            <div class="actions">
+              <button class="btn accent" data-action="save-apply">Salvar e aplicar</button>
+              <button class="btn" data-action="save-config">Salvar</button>
+            </div>
+            <div class="actions">
+              <button class="btn ghost sm" data-action="reload-config">Descartar mudanças</button>
+              <button class="btn ghost sm" data-action="load-default">Carregar padrão</button>
+              <button class="btn ghost sm" data-action="open-config">Abrir pasta</button>
+            </div>
+            <p class="mini-note">“Salvar e aplicar” reanexa automaticamente se o core estiver ativo; sem anexo, o config vale no próximo “Jogar agora”.</p>
+          </section>
+
+          <section class="card">
+            <div class="card-head"><h2>Mouse</h2><span class="badge" id="cfg-mouse-badge">—</span></div>
+            <div class="kv" id="cfg-mouse"></div>
+            <p class="mini-note">Calibração fica no core: rode <code>bin\onz-core.exe --calibrate</code> com o CS2 em foco e depois salve/recarregue aqui.</p>
+          </section>
+        </div>
+      </div>
+    </main>
+
+    <!-- ============================== DIAGNÓSTICO ============================== -->
+    <main class="view hidden" id="view-diag" role="tabpanel" aria-labelledby="tab-diag">
+      <div class="grid-2">
+        <div class="col">
+          <section class="card">
+            <div class="card-head">
+              <h2>Última sessão</h2>
+              <span class="badge" id="stats-badge">—</span>
+            </div>
+            <div id="stats-empty" class="empty">Nenhuma sessão registrada ainda. Anexe e jogue para gerar <code>stats/last-session.json</code>.</div>
+            <div class="stats-grid" id="stats-grid"></div>
+          </section>
+          <section class="card">
+            <div class="card-head">
+              <h2>Log do core</h2>
+              <span class="term-tools">
+                <button class="term-btn" data-log="copy-core" title="Copiar log do core">copiar</button>
+              </span>
+            </div>
+            <pre class="logbox" id="diag-core-log">(carregando…)</pre>
+          </section>
+        </div>
+        <div class="col">
+          <section class="card">
+            <div class="card-head">
+              <h2>Caminhos</h2>
+              <span class="term-tools">
+                <button class="term-btn" data-log="copy-diag" title="Copiar diagnóstico completo">copiar diagnóstico</button>
+              </span>
+            </div>
+            <div class="kv">
+              <div><span>raiz</span><b id="diag-root">—</b></div>
+              <div><span>config</span><b id="diag-config">—</b></div>
+              <div><span>offsets</span><b id="diag-offsets">—</b></div>
+              <div><span>logs</span><b id="diag-logs">—</b></div>
+              <div><span>stats</span><b id="diag-stats">—</b></div>
+            </div>
+            <div class="actions">
+              <button class="btn ghost sm" data-action="open-stats">Abrir pasta de stats</button>
+              <button class="btn ghost sm" data-action="open-logs">Abrir logs</button>
+              <button class="btn ghost sm" data-action="open-config">Abrir config</button>
+            </div>
+          </section>
+          <section class="card contract">
+            <h3>Contrato B1</h3>
+            <p>Leitura externa <b>PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION</b> + <b>ReadProcessMemory</b>. Sem escrita em memória, sem injeção, sem hook, sem driver.</p>
+            <p>Mira por mouse relativo com humanizer; RCS/scope/triggerbot pelo mesmo contrato. GPL-3.0.</p>
+          </section>
+        </div>
+      </div>
+    </main>
 
     <footer class="foot">
       <span>ONZ / CS2 · onz-hub · de primeira.</span>
-      <span>read-only · GPL-3.0 · build 27459479</span>
+      <span>read-only · GPL-3.0 · build 27459479 · X minimiza para a bandeja</span>
     </footer>
   </div>
+  <div class="modal-backdrop hidden" id="close-modal" role="dialog" aria-modal="true" aria-labelledby="close-modal-title">
+    <div class="modal card">
+      <span class="eyebrow">BANDEJA</span>
+      <h2 id="close-modal-title">Fechar o ONZ Hub?</h2>
+      <p class="modal-text">O hub continua rodando na bandeja para manter o core e o overlay ativos. Use <b>Minimizar para a bandeja</b> para seguir anexado, ou <b>Sair do ONZ</b> para soltar os botões e encerrar tudo.</p>
+      <div class="modal-actions">
+        <button class="btn accent" data-modal="minimize" id="btn-close-minimize">Minimizar para a bandeja</button>
+        <button class="btn danger" data-modal="quit" id="btn-close-quit">Sair do ONZ</button>
+        <button class="btn ghost" data-modal="cancel" id="btn-close-cancel">Cancelar</button>
+      </div>
+      <p class="mini-note">Clique no ícone do ONZ na bandeja para reabrir. Depois desta confirmação, o próximo X minimiza direto.</p>
+    </div>
+  </div>
+  <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>
   <script src="app.js"></script>
 </body>
 </html>

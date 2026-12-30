@@ -357,3 +357,39 @@ Inno Setup per-user `ONZ-Setup-0.2.0.exe`. Arquitetura, comandos e limites em
   `latest.json → download verificado → Inno silencioso` não foi exercitado ponta a
   ponta (só as peças: assinatura, `latest.json`, instalador silencioso). Cliques
   no tray e input ao vivo via hub (CS2 focado) não foram exercitados nesta rodada.
+
+---
+
+# Refinamentos v0.2 / config v4 (30/12/2026)
+
+Lote de melhorias de mira legit + config v4 + presets + testes, detalhado em
+[checklist-melhorias.md](checklist-melhorias.md): keybinds/panic, override
+humano, scope manual, triggerbot seguro, visibilidade/anti-parede, mix de ossos,
+lead por velocidade real, humanizer v4, config v4 e presets `casual`/`pro`/
+`streamer`/`rage`.
+
+## Verificações executadas
+
+| Checagem | Resultado |
+|---|---|
+| `ctest --test-dir build\x64-release --output-on-failure` | 1/1 passed (`onz_core_tests`): 7 grupos PASS — `keys`, `config`, `humanizer`, `override`, `bones`, `target`, `scope` |
+| `cargo test --release` com `ONZ_TEST_SIGNED_MANIFEST` | 8/8 passed (5 testes S2.3 + validação v4, presets/migração, escrita atômica com backup) |
+| `python tools\build_offsets.py --verify` | `VERIFY OK: 19 globais + 51 campos conferem` (`m_vecAbsVelocity` incluído: offset 1016, rva 0x3F8, size 12, Vector) |
+| `onz-core --verify --soak 2` (repo, build 0.2.0) | gate disco/runtime ok; 7/7 PASS; `SMOKE OK`; runtime `Build 27459479` (`dwBuildNumber=14202`), `signOnState=6` |
+| Dry-run CLI 2 s por preset (sem `SendInput`) | default/local, casual, pro, streamer e rage: exit 0, 0 falhas de leitura; rage com `visibilidade_negados=0`; 497 ticks no rage |
+| `tools/package_release.ps1 -SignUpdate` | build C++ + hub OK; stage 14 arquivos/15,0 MB com `config\presets\*.json`; `ONZ-Setup-0.2.0.exe` 5,3 MB assinado; `dist\latest.json` com assinatura idêntica ao `.sig` |
+| Instalação silenciosa em dir temp | exit 0; layout com `config\presets\{casual,pro,streamer,rage}.json`; `onz-core.exe --version` → `onz-core 0.2.0`; `--verify --soak 1` → 7/7 PASS `SMOKE OK`; `--dry-run --preset casual --duration 2` → 245 ticks, 0 falhas, alvo `osso=head visivel=sim`; desinstalação silenciosa exit 0 removeu o diretório |
+| QA visual da UI v4 (hub, 4ª build) | abas Início, Configuração (editor v4 + presets) e Diagnóstico (tiles novos) conferidas em tela; sem capturas arquivadas nesta rodada |
+
+## Limites
+
+- **Sem sessão com input físico neste lote:** gates de tecla, panic, override
+  humano, scope manual, `defer_when_user_firing` e visibilidade foram exercitados
+  por testes unitários C++ (`keys`, `override`, `target`, `scope`) e pelo dry-run;
+  a mira/RCS/scope/triggerbot com cliques reais segue a evidência S2.3 acima.
+- **Bots do `cs2_aim`:** a validação ao vivo em partida (casual/community VAC)
+  continua pendente; o dry-run foi feito com o CS2 em partida (pid 17320,
+  `signOnState=6`) sem envio de input.
+- **S2.4 do plano (hardening/auditoria estilo-VAC)** não foi executado neste lote.
+- **Updater/tray:** mesmos limites da S2.3 (repositório privado sem release
+  pública; clique no tray não automatizado).

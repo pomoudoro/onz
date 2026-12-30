@@ -150,9 +150,15 @@ Notas:
   o time do alvo com o do pawn local e, com `aim.ignore_teammates=true`
   (default), ignora aliados — o smoke `--verify` passo 6 reporta `lado`,
   `aliados` e `inimigos`.
-- **Totais desta build:** 19 globais + 39 campos no `offsets.json`, todos
+- **Velocidade do alvo (S2.4 refinamentos):** `C_BaseEntity.m_vecAbsVelocity` =
+  offset `1016` (RVA `0x3F8`, 12 bytes, `Vector`, método `schema`, fonte
+  CS2OpenDev schema tracker build 27459479) — usado pelo lead de movimento
+  (`TargetLead::predict_point`). `m_iIDEntIndex` (`0x370C`), `m_bIsScoped`
+  (`0x1ED0`), `m_zoomLevel` (`0x1F60`), `m_fAccuracyPenalty` (`0x1A58`) e
+  `m_vecCsViewPunchAngle` (`+0x48`) sustentam triggerbot, scope e RCS.
+- **Totais desta build:** 19 globais + 51 campos no `offsets.json`, todos
   `verified: true`; `tools/build_offsets.py --verify` re-deriva os 19 globais e
-  confere os 39 campos.
+  confere os 51 campos.
 
 ## Cross-check nominal vs catálogo (build 26879581)
 
