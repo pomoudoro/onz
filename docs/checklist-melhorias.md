@@ -149,17 +149,45 @@ Fora do lote: hardening/auditoria estilo-VAC (S2.4 do plano) e pesquisa S3.
   `installer/onz.iss` instala `config\presets` e remove `config\local.json.bak`
   no desinstalador.
 
+### 14. Hub UX e captura de teclas
+
+- **Cards do Início recolhíveis:** 01 Instalação, 02 Build & offsets, 03 CS2,
+  04 Sessão e 05 Atualizações viram uma linha compacta (título + resumo + badge)
+  quando estão ok, parados ou offline; expandem sozinhos no estado ativo (CS2
+  aberto, sessão anexada, atualização disponível) e aceitam expandir/recolher
+  manual por clique no cabeçalho (transições de estado descartam o override
+  manual). O check de atualização offline colapsa o card 05 em `sem canal` +
+  `canal offline · offsets locais seguem valendo`.
+- **Teclas & panic:** chips das binds ativas, botão **Capturar** por campo
+  (backend Rust `capture_next_key`/`cancel_key_capture` com polling de
+  `GetAsyncKeyState` a cada 6 ms e `GetForegroundWindow` conferido pelo PID do
+  hub; `CaptureResult { reason, key }` com `key/cancel/timeout/blur/reserved`;
+  `CAPTURE_GEN` invalida capturas antigas; `Esc` e o botão **Cancelar**
+  cancelam), validação client-side espelhando o parser, **Restaurar padrão**,
+  indicador `tab.dirty` e modais `#confirm-modal` para aplicar preset, descartar
+  mudanças, carregar padrão e carregar preset.
+- **Setas no parser:** `up_arrow`/`down_arrow`/`left_arrow`/`right_arrow` eram
+  rejeitadas porque `norm_key` remove `_`; corrigido para `uparrow`/`downarrow`/
+  `leftarrow`/`rightarrow` em `src/core/input/keys.cpp`, `hub/src-tauri/src/lib.rs`
+  e no espelho `hub/ui/app.js`, com testes C++ (`keys`) e Rust (`validate_config`).
+- **Capturas:** `docs/validation/hub-v0.2-inicio.png` (cards recolhidos, CS2
+  ativo, update offline), `hub-v0.2-teclas.png` (Teclas & panic + cards v4),
+  `hub-v0.2-diag.png` e `hub-v0.2-confirm.png` (modal de preset).
+
 ## Evidência deste lote (30/12/2026)
 
 | Checagem | Resultado |
 |---|---|
-| `ctest --test-dir build\x64-release --output-on-failure` | 1/1 passed (`onz_core_tests`, 7 grupos) |
-| `cargo test --release` com `ONZ_TEST_SIGNED_MANIFEST` | 8/8 passed |
+| `ctest --test-dir build\x64-release --output-on-failure` | 1/1 passed (`onz_core_tests`, 7 grupos; `keys` inclui setas com underscore) |
+| `cargo test --release` com `ONZ_TEST_SIGNED_MANIFEST` | 8/8 passed (inclui validação v4 com `left_arrow`/`up_arrow`) |
 | `python tools\build_offsets.py --verify` | `VERIFY OK: 19 globais + 51 campos` |
 | `onz-core --verify --soak 2` (repo) | gate ok, 7/7 PASS, `SMOKE OK` |
 | Dry-run CLI 2 s por preset | default/local, casual, pro, streamer e rage: exit 0, 0 falhas de leitura; rage com `visibilidade_negados=0` |
-| `package_release.ps1 -SignUpdate` | stage 14 arquivos/15,0 MB; `ONZ-Setup-0.2.0.exe` 5,3 MB; `.sig` + `latest.json`; assinatura do manifesto == `.sig` |
-| Instalação silenciosa em dir temp | exit 0; layout com `config\presets\{casual,pro,streamer,rage}.json`; `onz-core 0.2.0`; `--verify --soak 1` 7/7 PASS `SMOKE OK`; `--dry-run --preset casual --duration 2` 245 ticks, 0 falhas; desinstalação exit 0 e removeu o diretório |
+| `package_release.ps1 -SignUpdate` (reempacote 30/12) | build C++ + hub OK; stage 14 arquivos/15,1 MB; `ONZ-Setup-0.2.0.exe` 5,3 MB (sha256 `0C430BF7…`); `.sig` + `latest.json`; assinatura do manifesto == `.sig`; hub do stage == target release |
+| Instalação silenciosa em dir temp | exit 0; 15 arquivos; layout com `config\presets\{casual,pro,streamer,rage}.json`; `onz-hub.exe` == stage (sha256); `onz-core 0.2.0`; `--verify --soak 1` 7/7 PASS `SMOKE OK`; desinstalação exit 0 e removeu o diretório |
+| Instalação silenciosa sobre `%LOCALAPPDATA%\Programs\ONZ` | exit 0; `config\local.json` e `stats\last-session.json` preservados (sha256 idênticos); presets e hub novo instalados; hub abriu com cards v0.2 (`docs/validation/hub-v0.2-installed.png`) |
+| QA de captura de teclas (input sintético) | `xbutton2` capturado e dirty; `h` no triggerbot; `Esc` cancela; esquerdo em área neutra devolve `reserved` com toast; **Restaurar padrão** volta `xbutton1`; **Descartar mudanças** abre modal e restaura |
+| QA visual dos cards do Início | 01/02 recolhidos, 03 expandido com CS2 aberto, 04 recolhido e alternável por clique, 05 recolhido em `não checado` e depois `sem canal` offline; capturas `docs/validation/hub-v0.2-*.png` |
 
 ## Limites (o que não foi verificado neste lote)
 

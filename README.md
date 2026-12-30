@@ -21,6 +21,13 @@
 | **S2** — v0.2 cara de produto (`onz-panel`, `onz-hub`, RCS/spray, triggerbot, perfis finos por arma, AWP scope/noscope, ESP/skeleton) | 🔄 em andamento — S2.1 `onz-panel` ESP/skeleton validado; S2.2 mira precisa (humanizer v2 + lead + config v2); S2.3 perfis por arma (AK/M4/AWP/SSG/pistol/Deagle) + RCS + scope auto + triggerbot validados offline (config v3) + `onz-hub` Tauri 2 (onboarding, tray, updater assinado, feed de offsets Ed25519) + instalador Inno Setup `ONZ-Setup-0.2.0.exe` validado; refinamentos v0.2/config v4 (keybinds/panic, override humano, visibilidade, mix de ossos, lead por velocidade real, presets casual/pro/streamer/rage, testes C++ e hub 8/8) concluídos — ver [docs/checklist-melhorias.md](docs/checklist-melhorias.md); S2.4 do plano (hardening/auditoria estilo-VAC) pendente |
 | **S3** — v1.0 público + research (raycast/visibilidade, ...) | ⏳ |
 
+## Começar aqui
+
+1. Instale `dist\ONZ-Setup-0.2.0.exe` (per-user em `%LOCALAPPDATA%\Programs\ONZ`, sem admin) ou rode `hub\src-tauri\target\release\onz-hub.exe` a partir do repo.
+2. Abra o **ONZ Hub**: na aba **Início** só fica expandido o passo ativo; cards concluídos, parados ou offline viram uma linha compacta (título + resumo + badge) e expandem com um clique — ou sozinhos quando o estado muda (CS2 aberto, sessão anexada, atualização disponível).
+3. Abra o CS2 e clique em **Jogar agora (anexar)** no hero. Em **Configuração** ajuste mira/humanizer/RCS/scope/triggerbot, escolha um preset e configure as teclas em **Teclas & panic**.
+4. Teclas padrão: mira `xbutton2` (`hold`), triggerbot `xbutton1` (`hold`) e panic `end`. Em **Teclas & panic**, clique em **Capturar** e aperte a tecla/botão (o backend Rust lê `GetAsyncKeyState`; os botões laterais `XButton1`/`XButton2` do mouse funcionam); `Esc` ou **Cancelar** cancela, e clique esquerdo/direito do mouse são reservados. Também dá para digitar direto: `xbutton1/2` (`x1/x2/mouse4/mouse5`), `mbutton`, `end/home/insert/delete/pgup/pgdn/pause/scroll/capslock/numlock/tab/space/enter/esc/backspace`, setas (`up/down` e `up_arrow/down_arrow/left_arrow/right_arrow`), `shift/ctrl/alt` (+ `l/r`), `f1..f16`, letras e dígitos; `always` só vale em modo `always` (e não no panic). **Restaurar padrão** repõe as binds do `default.json` no formulário; **Salvar e aplicar** grava em `config\local.json`.
+
 ## Arquitetura (B1)
 
 ```text
@@ -126,11 +133,21 @@ admin) ou rode `hub\src-tauri\target\release\onz-hub.exe` após o build. Fluxo d
 **01 Instalação** (detecta `bin\onz-core.exe`/`bin\onz-panel.exe`/offsets) →
 **02 Checar build** (`onz-core --version` + `--attach` read-only; gate de disco +
 runtime) → **Sincronizar offsets** (incluídos da build 27459479 ou feed Ed25519) →
-**03 Iniciar CS2** → **04 Jogar agora** (anexa core + overlay; desanexar/fechar pelo
+**03 CS2** → **04 Jogar agora** (anexa core + overlay; desanexar/fechar pelo
 tray sinaliza `--stop-event` e solta os botões). **05 Atualizações** consulta o
 updater assinado do Tauri 2 (GitHub Releases `latest.json`; o repo privado ainda
 não tem release pública, então a UI informa "sem canal" e os offsets incluídos
 seguem funcionando).
+
+Na aba **Início**, os cards 01–05 usam divulgação progressiva: instalação ok,
+build ok, sessão parada e atualizações sem canal ficam recolhidos numa linha
+(título, resumo e badge); CS2 em execução e sessão anexada expandem sozinhos, e
+qualquer card expande/recolhe com clique no cabeçalho. Em **Configuração**, o card
+**Teclas & panic** tem chips das binds ativas, captura de tecla pelo backend Rust
+(`capture_next_key`/`cancel_key_capture`, polling de `GetAsyncKeyState` com foco
+conferido pelo PID do hub), validação espelhada do parser do core, **Restaurar
+padrão** e indicador de alterações não salvas; aplicar preset, descartar mudanças
+e carregar padrão/preset passam por modal de confirmação.
 
 ### CLI do core
 
@@ -194,7 +211,9 @@ ou aceita um caminho direto de arquivo.
   dois gates, solta botões e zera os toggles; depois de desarmar é preciso
   pressionar de novo. Nomes aceitos: botões laterais (`xbutton1/2`, `x1/x2`,
   `mouse4/5`), `mbutton`, `end/home/insert/delete/pgup/pgdn/pause/scroll/capslock/
-  numlock/tab/space/enter/esc/backspace`, setas, `shift/ctrl/alt`(+l/r), `f1..f16`,
+  numlock/tab/space/enter/esc/backspace`, setas (`up/down` e
+  `up_arrow`/`down_arrow`/`left_arrow`/`right_arrow` — normalizadas para
+  `uparrow`/etc. antes de casar), `shift/ctrl/alt`(+l/r), `f1..f16`,
   letras, dígitos, `` ` ``/`~`; `lbutton`/`rbutton` são rejeitados.
 - **RCS, scope e triggerbot (config v4):**
   - **RCS:** compensa `m_vecCsViewPunchAngle` por delta (`-Δpunch × strength`,
@@ -239,6 +258,17 @@ Uso: `onz-core --dry-run --preset pro --duration 3` ou `--run --preset casual`;
 no hub, a aba **Configuração → Presets** carrega no formulário ou aplica direto
 em `config/local.json` (backup `.bak`). Detalhes em
 [docs/checklist-melhorias.md](docs/checklist-melhorias.md).
+
+## Capturas
+
+| Início (cards recolhidos + CS2 ativo) | Configuração · Teclas & panic |
+|---|---|
+| ![Início](docs/validation/hub-v0.2-inicio.png) | ![Teclas & panic](docs/validation/hub-v0.2-teclas.png) |
+
+- Diagnóstico: [hub-v0.2-diag.png](docs/validation/hub-v0.2-diag.png)
+- Modal de confirmação de preset: [hub-v0.2-confirm.png](docs/validation/hub-v0.2-confirm.png)
+- Hub instalado (`%LOCALAPPDATA%\Programs\ONZ`): [hub-v0.2-installed.png](docs/validation/hub-v0.2-installed.png)
+- Evidências S2.3 da UI instalada: `docs/validation/hub-s2.3-*.png`
 
 ## Estatísticas e validação
 
@@ -295,6 +325,27 @@ pacote `-SignUpdate` (stage 14 arquivos/15,0 MB, instalador 5,3 MB, `.sig` +
 `--dry-run --preset casual` 245 ticks/0 falhas; desinstalação removeu o
 diretório. O lote não repetiu sessões offline com input real nem executou o
 hardening S2.4.
+
+Validação do hub v0.2 — UX/keybinds (30/12/2026): captura de teclas pelo backend
+Rust conferida com input sintético (`mouse_event`/`keybd_event`) no hub em foco —
+`xbutton2` manteve o campo, `h` capturou no triggerbot, `Esc` cancelou sem
+alterar, clique esquerdo em área neutra devolveu `reserved` com toast, **Restaurar
+padrão** voltou `xbutton1` e **Descartar mudanças** abriu o modal e restaurou o
+formulário; parser de setas corrigido em `keys.cpp`, validador Rust e espelho JS
+(`up_arrow`/`down_arrow`/`left_arrow`/`right_arrow`) com testes novos; cards do
+Início recolhidos/expandidos por estado conferidos em tela
+(`docs/validation/hub-v0.2-*.png`). Input físico e clique no tray seguem não
+automatizados; detalhes em [docs/hub.md](docs/hub.md).
+
+Pacote v0.2 reempacotado com UX/keybinds (30/12/2026): `tools\package_release.ps1
+-SignUpdate` gerou stage com 14 arquivos/15,1 MB, `ONZ-Setup-0.2.0.exe`
+(5,3 MB), `.sig` e `dist\latest.json` com assinatura idêntica ao
+`.sig`; instalação silenciosa em diretório temp (exit 0, 15 arquivos, presets,
+hub instalado com sha256 igual ao stage, `onz-core --version` 0.2.0 e `--verify
+--soak 1` 7/7 PASS `SMOKE OK`, desinstalação removeu o diretório) e instalação
+silenciosa sobre `%LOCALAPPDATA%\Programs\ONZ` (exit 0) preservaram
+`config\local.json` e `stats\last-session.json` (sha256 idênticos) e deixaram o
+hub novo instalado (`hub-v0.2-installed.png`).
 
 Contrato do gate: **disco** = tamanho + sha256 de `cs2.exe`, `client.dll`,
 `engine2.dll` e `csgo/steam.inf` contra `offsets/builds/27459479/build.json` +

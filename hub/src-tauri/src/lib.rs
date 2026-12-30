@@ -9,7 +9,7 @@ use std::fs::{self, File, OpenOptions};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -21,7 +21,16 @@ use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
 use windows_sys::Win32::System::Threading::{CreateEventW, CreateMutexW, SetEvent};
-use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, SetForegroundWindow, ShowWindow, SW_RESTORE};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_BACK, VK_CAPITAL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME,
+    VK_INSERT, VK_LCONTROL, VK_LEFT, VK_LMENU, VK_LSHIFT, VK_LBUTTON, VK_MBUTTON, VK_NEXT,
+    VK_NUMLOCK, VK_OEM_3, VK_PAUSE, VK_PRIOR, VK_RCONTROL, VK_RETURN, VK_RIGHT, VK_RMENU,
+    VK_RBUTTON, VK_RSHIFT, VK_SCROLL, VK_SPACE, VK_TAB, VK_UP, VK_XBUTTON1, VK_XBUTTON2,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    FindWindowW, GetForegroundWindow, GetWindowThreadProcessId, SetForegroundWindow, ShowWindow,
+    SW_RESTORE,
+};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const TARGET_BUILD: u32 = 27_459_479;
@@ -44,6 +53,13 @@ struct ConfigSummary {
     version: i64,
     aim_enabled: bool,
     fov_deg: f64,
+    visible_only: bool,
+    bone_mix: bool,
+    aim_key: String,
+    aim_mode: String,
+    trigger_key: String,
+    trigger_mode: String,
+    panic_key: String,
     rcs_enabled: bool,
     scope_mode: String,
     triggerbot_enabled: bool,
@@ -358,10 +374,24 @@ fn config_summary_from_value(j: &serde_json::Value, path: &str) -> ConfigSummary
     let scope = j.get("scope");
     let trigger = j.get("triggerbot");
     let mouse = j.get("mouse");
+    let keys = j.get("keys");
+    let key_str = |name: &str, def: &str| -> String {
+        keys.and_then(|k| k.get(name))
+            .and_then(|v| v.as_str())
+            .unwrap_or(def)
+            .to_string()
+    };
     ConfigSummary {
         version: j.get("version").and_then(|v| v.as_i64()).unwrap_or(1),
         aim_enabled: aim.and_then(|a| a.get("enabled")).and_then(|v| v.as_bool()).unwrap_or(true),
         fov_deg: aim.and_then(|a| a.get("fov_deg")).and_then(|v| v.as_f64()).unwrap_or(8.0),
+        visible_only: aim.and_then(|a| a.get("visible_only")).and_then(|v| v.as_bool()).unwrap_or(true),
+        bone_mix: aim.and_then(|a| a.get("bone_mix")).and_then(|v| v.as_bool()).unwrap_or(true),
+        aim_key: key_str("aim", "xbutton2"),
+        aim_mode: key_str("aim_mode", "hold"),
+        trigger_key: key_str("triggerbot", "xbutton1"),
+        trigger_mode: key_str("triggerbot_mode", "hold"),
+        panic_key: key_str("panic", "end"),
         rcs_enabled: rcs.and_then(|r| r.get("enabled")).and_then(|v| v.as_bool()).unwrap_or(false),
         scope_mode: scope
             .and_then(|s| s.get("mode"))
@@ -462,7 +492,7 @@ fn key_name_ok(name: &str, allow_always: bool) -> Result<(), String> {
         "xbutton1", "x1", "mouse4", "xbutton2", "x2", "mouse5", "mbutton", "middle", "end", "home",
         "insert", "delete", "del", "pgup", "pageup", "pgdn", "pagedown", "pause", "scroll",
         "scrolllock", "capslock", "numlock", "tab", "space", "enter", "return", "esc", "escape",
-        "backspace", "up", "down", "up_arrow", "down_arrow", "left_arrow", "right_arrow", "shift",
+        "backspace", "up", "down", "uparrow", "downarrow", "leftarrow", "rightarrow", "shift",
         "lshift", "rshift", "ctrl", "control", "lctrl", "rctrl", "alt", "lalt", "ralt", "f1", "f2",
         "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12", "f13", "f14", "f15", "f16",
         "tilde", "grave",
@@ -1759,6 +1789,129 @@ fn focus_existing_window() {
     }
 }
 
+/* ------------------------------------------------------ captura de teclas -- */
+
+// A captura roda no backend (GetAsyncKeyState, o mesmo caminho que o core usa)
+// porque o WebView2 não entrega XButton1/XButton2 ao DOM: ele os trata como
+// comandos de navegação. Polling de 6 ms cobre teclado e mouse lateral/meio.
+static CAPTURE_GEN: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug, Clone, Serialize)]
+struct CaptureResult {
+    reason: String,
+    key: Option<String>,
+}
+
+fn key_state(vk: i32) -> u16 {
+    unsafe { GetAsyncKeyState(vk) as u16 }
+}
+
+fn key_down(vk: i32) -> bool {
+    (key_state(vk) & 0x8000) != 0
+}
+
+fn capture_candidates() -> Vec<(i32, String)> {
+    let mut v: Vec<(i32, String)> = vec![
+        (VK_XBUTTON1 as i32, "xbutton1".into()),
+        (VK_XBUTTON2 as i32, "xbutton2".into()),
+        (VK_MBUTTON as i32, "mbutton".into()),
+        (VK_LBUTTON as i32, "__reserved__".into()),
+        (VK_RBUTTON as i32, "__reserved__".into()),
+        (VK_ESCAPE as i32, "__cancel__".into()),
+        (VK_BACK as i32, "backspace".into()),
+        (VK_TAB as i32, "tab".into()),
+        (VK_RETURN as i32, "enter".into()),
+        (VK_PAUSE as i32, "pause".into()),
+        (VK_CAPITAL as i32, "capslock".into()),
+        (VK_SPACE as i32, "space".into()),
+        (VK_PRIOR as i32, "pgup".into()),
+        (VK_NEXT as i32, "pgdn".into()),
+        (VK_END as i32, "end".into()),
+        (VK_HOME as i32, "home".into()),
+        (VK_LEFT as i32, "left_arrow".into()),
+        (VK_UP as i32, "up".into()),
+        (VK_RIGHT as i32, "right_arrow".into()),
+        (VK_DOWN as i32, "down".into()),
+        (VK_INSERT as i32, "insert".into()),
+        (VK_DELETE as i32, "delete".into()),
+        (VK_NUMLOCK as i32, "numlock".into()),
+        (VK_SCROLL as i32, "scroll".into()),
+        (VK_OEM_3 as i32, "tilde".into()),
+    ];
+    for i in 0..16 {
+        v.push(((VK_F1 as i32) + i, format!("f{}", i + 1)));
+    }
+    for c in b'A'..=b'Z' {
+        v.push((c as i32, (c as char).to_ascii_lowercase().to_string()));
+    }
+    for c in b'0'..=b'9' {
+        v.push((c as i32, (c as char).to_string()));
+    }
+    // Modificadores por último: apertar Shift+F captura "f", não "lshift".
+    v.push((VK_LSHIFT as i32, "lshift".into()));
+    v.push((VK_RSHIFT as i32, "rshift".into()));
+    v.push((VK_LCONTROL as i32, "lctrl".into()));
+    v.push((VK_RCONTROL as i32, "rctrl".into()));
+    v.push((VK_LMENU as i32, "lalt".into()));
+    v.push((VK_RMENU as i32, "ralt".into()));
+    v
+}
+
+fn capture_key_blocking(timeout: Duration, my_gen: u64) -> CaptureResult {
+    let result = |reason: &str, key: Option<&str>| CaptureResult {
+        reason: reason.to_string(),
+        key: key.map(|s| s.to_string()),
+    };
+    let candidates = capture_candidates();
+    let my_pid = std::process::id();
+    let mut was_down: Vec<bool> = candidates.iter().map(|(vk, _)| key_down(*vk)).collect();
+    let start = std::time::Instant::now();
+    loop {
+        if CAPTURE_GEN.load(Ordering::SeqCst) != my_gen {
+            return result("cancel", None);
+        }
+        if start.elapsed() >= timeout {
+            return result("timeout", None);
+        }
+        let fg = unsafe { GetForegroundWindow() };
+        let mut fg_pid: u32 = 0;
+        unsafe { GetWindowThreadProcessId(fg, &mut fg_pid) };
+        if fg_pid != my_pid {
+            return result("blur", None);
+        }
+        for (i, (vk, name)) in candidates.iter().enumerate() {
+            // Bit 15 = pressionada agora; bit 0 = pressionada desde a última
+            // leitura (pega um toque bem rápido que caiba entre dois polls).
+            let down = (key_state(*vk) & 0x8001) != 0;
+            if down && !was_down[i] {
+                if name == "__cancel__" {
+                    return result("cancel", None);
+                }
+                if name == "__reserved__" {
+                    return result("reserved", None);
+                }
+                return result("key", Some(name.as_str()));
+            }
+            was_down[i] = down;
+        }
+        std::thread::sleep(Duration::from_millis(6));
+    }
+}
+
+#[tauri::command]
+async fn capture_next_key(timeout_ms: Option<u64>) -> Result<CaptureResult, String> {
+    let timeout = Duration::from_millis(timeout_ms.unwrap_or(15_000).clamp(2_000, 30_000));
+    let my_gen = CAPTURE_GEN.fetch_add(1, Ordering::SeqCst) + 1;
+    tauri::async_runtime::spawn_blocking(move || capture_key_blocking(timeout, my_gen))
+        .await
+        .map_err(|e| format!("captura de tecla: {e}"))
+}
+
+#[tauri::command]
+fn cancel_key_capture() {
+    CAPTURE_GEN.fetch_add(1, Ordering::SeqCst);
+}
+
 pub fn run() {
     if !acquire_single_instance() {
         focus_existing_window();
@@ -1783,7 +1936,9 @@ pub fn run() {
             hide_to_tray,
             open_path,
             check_update,
-            install_update
+            install_update,
+            capture_next_key,
+            cancel_key_capture
         ])
         .setup(|app| {
             build_tray(app)?;
@@ -1982,6 +2137,11 @@ mod tests {
         cfg["keys"]["aim_mode"] = serde_json::json!("hold");
         cfg["keys"]["aim"] = serde_json::json!("xbutton2");
         validate_config(&cfg).expect("xbutton2/hold válido");
+        cfg["keys"]["aim"] = serde_json::json!("left_arrow");
+        cfg["keys"]["panic"] = serde_json::json!("up_arrow");
+        validate_config(&cfg).expect("setas com underscore válidas");
+        cfg["keys"]["aim"] = serde_json::json!("xbutton2");
+        cfg["keys"]["panic"] = serde_json::json!("end");
         cfg["keys"]["aim"] = serde_json::json!("always");
         assert!(validate_config(&cfg).unwrap_err().contains("keys.aim"));
         cfg["keys"]["aim"] = serde_json::json!("xbutton2");

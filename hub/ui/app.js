@@ -7,6 +7,8 @@ document.addEventListener("contextmenu", (e) => e.preventDefault());
 let currentState = null;
 let lastBuildCheck = null;
 let updateAvailable = false;
+let updateStatus = null;
+const stepUi = {};
 let busy = false;
 let configView = null;
 let configDirty = false;
@@ -15,6 +17,7 @@ let lastDiag = null;
 let prevAttached = null;
 let prevCs2 = null;
 let lastStateError = "";
+let confirmResolver = null;
 
 function nowStamp() {
   const d = new Date();
@@ -178,6 +181,46 @@ function setStepState(id, cls) {
   if (cls) el.classList.add(cls);
 }
 
+/* Cards do Início: detalhes só aparecem quando o passo está ativo/online.
+   Fora isso, viram uma linha compacta (título + resumo + badge) e expandem
+   ao clicar; transições de estado (ex.: CS2 abriu, anexou) reabrem sozinhas
+   e descartam qualquer expandir/recolher manual anterior. */
+function applyStep(id, autoKey, wantOpen, summary) {
+  const card = $(`#${id}`);
+  if (!card) return;
+  const ui = stepUi[id] || (stepUi[id] = { auto: "", manual: null, summary: "" });
+  if (ui.auto !== autoKey) {
+    ui.auto = autoKey;
+    ui.manual = null;
+  }
+  ui.summary = summary;
+  const open = ui.manual === null ? wantOpen : ui.manual;
+  card.classList.toggle("collapsed", !open);
+  const sum = card.querySelector(".step-summary");
+  if (sum) sum.textContent = summary;
+  const btn = card.querySelector(".step-chev");
+  if (btn) {
+    btn.setAttribute("aria-expanded", open ? "true" : "false");
+    btn.setAttribute("aria-label", open ? "Recolher detalhes" : "Expandir detalhes");
+  }
+}
+
+function toggleStep(id) {
+  const card = $(`#${id}`);
+  const ui = stepUi[id];
+  if (!card || !ui) return;
+  ui.manual = card.classList.contains("collapsed");
+  applyStep(id, ui.auto, false, ui.summary);
+}
+
+function setUpdateStatus(kind, version) {
+  updateStatus = { kind, version: version || "" };
+  if (kind === "available") setBadge("update", `v${version}`, "warn");
+  else if (kind === "unreachable") setBadge("update", "sem canal", "warn");
+  else if (kind === "ok") setBadge("update", "em dia", "ok");
+  else setBadge("update", "não checado", "");
+}
+
 function renderChips(st) {
   const chips = $("#config-chips");
   if (!chips) return;
@@ -188,6 +231,8 @@ function renderChips(st) {
   const c = st.config;
   const items = [
     [`fov ${Number(c.fov_deg).toFixed(1)}°`, ""],
+    [`visível ${c.visible_only ? "sim" : "não"}`, c.visible_only ? "ok" : "warn"],
+    [`ossos ${c.bone_mix ? "mix" : "fixo"}`, ""],
     [`rcs ${c.rcs_enabled ? "on" : "off"}`, c.rcs_enabled ? "ok" : ""],
     [`scope ${c.scope_mode}`, ""],
     [`trigger ${c.triggerbot_enabled ? "on" : "off"}`, c.triggerbot_enabled ? "warn" : ""],
@@ -251,8 +296,13 @@ function render(st) {
       "#config-status",
       `v${c.version} · fov ${numberOr(c.fov_deg, 1)}° · rcs ${c.rcs_enabled ? "on" : "off"} · scope ${c.scope_mode} · ${trig}`
     );
+    setText(
+      "#session-keys",
+      `teclas: mira ${keyBindLabel(c.aim_key, c.aim_mode)} · trigger ${keyBindLabel(c.trigger_key, c.trigger_mode)} · panic ${keyLabel(c.panic_key)}`
+    );
   } else {
     setText("#config-status", "—");
+    setText("#session-keys", "teclas: —");
   }
   setStepState("#step-attach", attached ? "done" : st.cs2_running ? "warn" : "");
   setBadge("attach", attached ? "anexado" : "parado", attached ? "ok" : "");
@@ -260,10 +310,17 @@ function render(st) {
 
   const ls = st.last_session;
   if (ls) {
-    setText(
-      "#last-session-line",
-      `última sessão: ${ls.engagements} engajamentos · ${pct(ls.on_target_rate)} on-target · reação ${fmtMs(ls.reaction_ms_mean)} · ${(ls.weapon || ls.mode || "—").toUpperCase()}`
-    );
+    if (!ls.engagements) {
+      setText(
+        "#last-session-line",
+        `última sessão: sem engajamentos · modo ${ls.mode || ls.weapon || "—"} · ${fmtWhen(ls.ended_at)}`
+      );
+    } else {
+      setText(
+        "#last-session-line",
+        `última sessão: ${ls.engagements} engajamentos · ${pct(ls.on_target_rate)} on-target · reação ${fmtMs(ls.reaction_ms_mean)} · ${(ls.weapon || ls.mode || "—").toUpperCase()}`
+      );
+    }
   } else {
     setText("#last-session-line", "Nenhuma sessão registrada ainda.");
   }
@@ -304,7 +361,7 @@ function render(st) {
   if (st.cs2_running) {
     btnPlay.textContent = attached ? "Reanexar" : "Jogar agora (anexar)";
   } else {
-    btnPlay.textContent = "Iniciar CS2";
+    btnPlay.textContent = "Abrir CS2 pelo Steam";
   }
 
   if (prevAttached === true && !attached) {
@@ -315,6 +372,56 @@ function render(st) {
   }
   prevAttached = attached;
   prevCs2 = st.cs2_running;
+
+  // Etapas do Início: recolhe o que está ok/parado/offline; expande o ativo.
+  applyStep(
+    "step-install",
+    installOk ? "ok" : "bad",
+    !installOk,
+    installOk ? "pacote completo · core, panel e offsets" : "faltam componentes — reinstale pelo Setup"
+  );
+
+  const buildKey = lastBuildCheck
+    ? lastBuildCheck.ok
+      ? lastBuildCheck.attach_ok
+        ? "checked-runtime"
+        : "checked-package"
+      : "checked-fail"
+    : buildMetaOk
+      ? "meta-ok"
+      : "meta-bad";
+  const buildWarn = !buildMetaOk || !!(lastBuildCheck && !lastBuildCheck.ok);
+  const buildSummary = st.build
+    ? `build ${st.build.build} · ${st.build.offline_files} campos · patch ${st.build.patch_version}`
+    : "sem metadados de build";
+  applyStep("step-build", buildKey, buildWarn, buildSummary);
+
+  applyStep(
+    "step-cs2",
+    st.cs2_running ? "open" : "closed",
+    !!st.cs2_running,
+    st.cs2_running ? `em execução · pid ${st.cs2_pids.join(", ")}` : "fechado · aguardando o jogo"
+  );
+
+  const attachKey = attached ? "attached" : st.cs2_running ? "ready" : "idle";
+  const attachSummary = attached
+    ? `anexado · core pid ${st.core_pid}${st.panel_running ? ` · overlay pid ${st.panel_pid}` : " · overlay ausente"}`
+    : st.cs2_running
+      ? "parada · CS2 aberto, pronto para anexar"
+      : "parada · sem core/overlay";
+  applyStep("step-attach", attachKey, !!attached, attachSummary);
+
+  if (!updateStatus) setUpdateStatus(null);
+  const uKind = updateStatus.kind || "idle";
+  const updateSummary =
+    uKind === "available"
+      ? `v${updateStatus.version} disponível`
+      : uKind === "unreachable"
+        ? "canal offline · offsets locais seguem valendo"
+        : uKind === "ok"
+          ? "sem atualização pendente"
+          : `v${st.version} · não checado`;
+  applyStep("step-update", uKind, uKind === "available", updateSummary);
 
   applyAvailability();
 }
@@ -331,12 +438,11 @@ function applyAvailability() {
     const a = b.dataset.action;
     let dis = busy;
     if (a === "detach") dis = dis || !attached;
-    if (a === "launch-cs2") dis = dis || !!(st && st.cs2_running);
     if (a === "install-update") {
       b.hidden = !updateAvailable;
       dis = dis || !updateAvailable;
     }
-    if (["save-config", "save-apply", "reload-config", "load-default", "load-preset", "apply-preset"].includes(a)) {
+    if (["save-config", "save-apply", "reload-config", "load-default", "load-preset", "apply-preset", "reset-keys"].includes(a)) {
       dis = dis || !configView;
     }
     b.disabled = dis;
@@ -393,10 +499,8 @@ async function runAction(name, fn, btn) {
 }
 
 const actions = {
-  async quit() {
-    addLog("encerrando ONZ Hub (soltando botões e parando core/overlay)…", "info");
-    toast("Encerrando ONZ Hub…", "info");
-    await invoke("quit_app");
+  async "close-app"() {
+    openCloseModal();
   },
   async "open-root"() {
     reportResult(await invoke("open_path", { kind: "root" }), "pasta");
@@ -424,10 +528,6 @@ const actions = {
     addLog(feed ? "baixando manifesto assinado de offsets…" : "validando offsets incluídos…", "info");
     const res = await invoke("sync_offsets", { feedUrl: feed });
     reportResult({ ok: res.ok, message: res.message, log: (res.files || []).join("\n") }, "offsets");
-  },
-  async "launch-cs2"() {
-    addLog("abrindo CS2 via Steam…", "info");
-    reportResult(await invoke("launch_cs2"), "CS2");
   },
   async play() {
     const st = await invoke("hub_state");
@@ -461,7 +561,7 @@ const actions = {
       $("#btn-install-update").hidden = true;
     }
     const unreachable = res.message.startsWith("sem atualização acessível");
-    setBadge("update", res.available ? `v${res.version}` : unreachable ? "sem canal" : "ok", res.available || unreachable ? "warn" : "ok");
+    setUpdateStatus(res.available ? "available" : unreachable ? "unreachable" : "ok", res.version);
     applyAvailability();
   },
   async "install-update"() {
@@ -475,11 +575,27 @@ const actions = {
     await persistConfig(true);
   },
   async "reload-config"() {
+    if (configDirty) {
+      const ok = await openConfirm({
+        title: "Descartar mudanças?",
+        text: "As alterações não salvas no formulário serão perdidas e o config será relido do disco.",
+        okLabel: "Descartar mudanças",
+      });
+      if (!ok) return;
+    }
     await loadConfig();
     addLog("config recarregado do disco; mudanças descartadas.", "info");
   },
   async "load-default"() {
     if (!configView) return;
+    if (configDirty) {
+      const ok = await openConfirm({
+        title: "Carregar o padrão?",
+        text: "O formulário será preenchido com o config/default.json e as alterações não salvas serão substituídas.",
+        okLabel: "Carregar padrão",
+      });
+      if (!ok) return;
+    }
     configView.config = JSON.parse(JSON.stringify(configView.default_config));
     populateConfig();
     setConfigDirty(true);
@@ -489,6 +605,14 @@ const actions = {
   async "load-preset"() {
     const preset = selectedPreset();
     if (!preset) return;
+    if (configDirty) {
+      const ok = await openConfirm({
+        title: "Substituir alterações não salvas?",
+        text: `Carregar o preset ${preset.label} no formulário descarta as mudanças que ainda não foram gravadas.`,
+        okLabel: "Carregar preset",
+      });
+      if (!ok) return;
+    }
     configView.config = JSON.parse(JSON.stringify(preset.config));
     populateConfig();
     setConfigDirty(true);
@@ -498,11 +622,39 @@ const actions = {
   async "apply-preset"() {
     const preset = selectedPreset();
     if (!preset) return;
+    const st = await invoke("hub_state");
+    const extra = st.core_running ? " O core será reanexado para aplicar o novo config." : "";
+    const ok = await openConfirm({
+      title: `Aplicar preset ${preset.label}?`,
+      text: `Isso grava o preset em config/local.json (mantendo backup .bak) e substitui o config atual.${extra}`,
+      okLabel: "Aplicar e salvar",
+    });
+    if (!ok) return;
     addLog(`aplicando preset ${preset.label} em config/local.json…`, "info");
     const res = await invoke("apply_preset", { name: preset.name });
     reportResult(res, "preset");
     await loadConfig();
     await reapplyIfAttached();
+  },
+  async "reset-keys"() {
+    if (!configView) return;
+    const dk = (configView.default_config && configView.default_config.keys) || {};
+    const fallback = {
+      aim: "xbutton2",
+      aim_mode: "hold",
+      triggerbot: "xbutton1",
+      triggerbot_mode: "hold",
+      panic: "end",
+    };
+    cancelKeyCapture();
+    for (const field of ["aim", "aim_mode", "triggerbot", "triggerbot_mode", "panic"]) {
+      const val = typeof dk[field] === "string" ? dk[field] : fallback[field];
+      cfgSet(configView.config, `keys.${field}`, val);
+    }
+    populateConfig();
+    setConfigDirty(true);
+    addLog("teclas restauradas para o padrão — revise e salve.", "info");
+    toast("Teclas restauradas ao padrão", "info");
   },
 };
 
@@ -555,6 +707,11 @@ function setConfigDirty(dirty) {
     badge.textContent = dirty ? "não salvo" : "salvo";
     badge.className = `badge ${dirty ? "warn" : "ok"}`;
   }
+  const tab = $("#tab-config");
+  if (tab) {
+    tab.classList.toggle("dirty", dirty);
+    tab.title = dirty ? "Há alterações não salvas na configuração" : "";
+  }
 }
 
 function updateConfigOutputs() {
@@ -597,6 +754,226 @@ function renderMouseReadout() {
   }
 }
 
+/* --------------------------------------------------------------- keybinds -- */
+
+const KEY_ALWAYS = new Set(["always", "sempre", "none", "off"]);
+const KEY_MODE_ALWAYS = new Set(["always", "sempre", "on", "sempre_on"]);
+const KEY_RESERVED = new Set([
+  "lbutton",
+  "rbutton",
+  "left",
+  "right",
+  "mouse1",
+  "mouse2",
+  "leftbutton",
+  "rightbutton",
+  "vk_lbutton",
+  "vk_rbutton",
+]);
+const KEY_NAMED = new Set([
+  "xbutton1", "x1", "mouse4", "xbutton2", "x2", "mouse5", "mbutton", "middle",
+  "end", "home", "insert", "delete", "del", "pgup", "pageup", "pgdn", "pagedown",
+  "pause", "scroll", "scrolllock", "capslock", "numlock", "tab", "space", "enter",
+  "return", "esc", "escape", "backspace", "up", "down", "uparrow", "downarrow",
+  "leftarrow", "rightarrow", "shift", "lshift", "rshift", "ctrl", "control",
+  "lctrl", "rctrl", "alt", "lalt", "ralt", "tilde", "grave",
+  ...Array.from({ length: 16 }, (_, i) => `f${i + 1}`),
+]);
+const KEY_LABELS = {
+  xbutton1: "XButton1",
+  x1: "XButton1",
+  mouse4: "XButton1",
+  xbutton2: "XButton2",
+  x2: "XButton2",
+  mouse5: "XButton2",
+  mbutton: "MButton",
+  middle: "MButton",
+  lshift: "LShift",
+  rshift: "RShift",
+  lctrl: "LCtrl",
+  rctrl: "RCtrl",
+  lalt: "LAlt",
+  ralt: "RAlt",
+  pgup: "PgUp",
+  pageup: "PgUp",
+  pgdn: "PgDn",
+  pagedown: "PgDn",
+  capslock: "CapsLock",
+  numlock: "NumLock",
+  scrolllock: "ScrollLock",
+  backspace: "Backspace",
+  esc: "Esc",
+  escape: "Esc",
+  del: "Delete",
+  leftarrow: "←",
+  rightarrow: "→",
+  uparrow: "↑",
+  downarrow: "↓",
+  up: "↑",
+  down: "↓",
+  tilde: "~",
+  grave: "~",
+  "`": "~",
+};
+const KEY_FIELD_LABELS = { aim: "Mira", triggerbot: "Triggerbot", panic: "Panic" };
+
+function normKey(s) {
+  return String(s || "").replace(/[\s_-]/g, "").toLowerCase();
+}
+
+function keyLabel(name) {
+  const v = normKey(name);
+  if (!v) return "—";
+  if (KEY_ALWAYS.has(v)) return "sempre";
+  if (KEY_LABELS[v]) return KEY_LABELS[v];
+  if (Array.from(v).length === 1) return v.toUpperCase();
+  return v.charAt(0).toUpperCase() + v.slice(1);
+}
+
+function keyStatus(name, allowAlways, mode) {
+  const raw = String(name || "").trim();
+  const v = normKey(raw);
+  const modeNorm = normKey(mode);
+  if (!v) return { cls: "warn", short: "vazia", long: "defina uma tecla" };
+  if (KEY_RESERVED.has(v)) {
+    return { cls: "bad", short: "reservada", long: "botão esquerdo/direito do mouse é reservado" };
+  }
+  if (KEY_ALWAYS.has(v)) {
+    if (!allowAlways) return { cls: "bad", short: "proibida", long: "'always' não é permitido no panic" };
+    if (!KEY_MODE_ALWAYS.has(modeNorm)) {
+      return { cls: "bad", short: "modo!", long: "'always' exige modo always" };
+    }
+    return { cls: "ok", short: "sempre", long: "sempre ligada (modo always)" };
+  }
+  let valid = KEY_NAMED.has(v);
+  if (!valid && Array.from(v).length === 1) valid = /^[a-z0-9`]$/.test(v);
+  if (!valid) return { cls: "bad", short: "inválida", long: `tecla desconhecida: ${raw}` };
+  if (KEY_MODE_ALWAYS.has(modeNorm)) {
+    return { cls: "ok", short: "sempre", long: "modo always: ignora a tecla e fica sempre ativa" };
+  }
+  return { cls: "ok", short: "ok", long: `${keyLabel(raw)} · ${mode || "hold"}` };
+}
+
+function keyBindLabel(key, mode) {
+  if (KEY_MODE_ALWAYS.has(normKey(mode))) return "sempre (always)";
+  if (KEY_ALWAYS.has(normKey(key))) return `sempre (${mode || "hold"})`;
+  return `${keyLabel(key)} · ${mode || "hold"}`;
+}
+
+function updateKeysUi() {
+  if (!configView) return;
+  const keys = configView.config.keys || {};
+  const modeOf = (k) => keys[`${k}_mode`] || "hold";
+  const states = {
+    aim: keyStatus(keys.aim, true, modeOf("aim")),
+    triggerbot: keyStatus(keys.triggerbot, true, modeOf("triggerbot")),
+    panic: keyStatus(keys.panic, false, "hold"),
+  };
+  for (const [id, st] of Object.entries(states)) {
+    const el = $(`#key-state-${id}`);
+    if (!el) continue;
+    el.textContent = st.short;
+    el.className = `key-state ${st.cls}`;
+    el.title = st.long;
+  }
+  const summary = $("#keys-summary");
+  if (!summary) return;
+  const items = [
+    [`mira ${keyBindLabel(keys.aim, modeOf("aim"))}`, states.aim.cls],
+    [`trigger ${keyBindLabel(keys.triggerbot, modeOf("triggerbot"))}`, states.triggerbot.cls],
+    [`panic ${keyLabel(keys.panic)}`, states.panic.cls],
+  ];
+  summary.replaceChildren(
+    ...items.map(([text, cls]) => {
+      const span = document.createElement("span");
+      span.className = `chip${cls === "ok" || cls === "bad" || cls === "warn" ? ` ${cls}` : ""}`;
+      span.textContent = text;
+      return span;
+    })
+  );
+}
+
+let capturing = null;
+let captureSeq = 0;
+
+function stopKeyCapture() {
+  if (!capturing) return;
+  const { btn, field } = capturing;
+  capturing = null;
+  btn.textContent = "Capturar";
+  btn.classList.remove("capturing");
+  btn.setAttribute("aria-pressed", "false");
+  if (field) field.classList.remove("capturing");
+}
+
+function cancelKeyCapture() {
+  if (!capturing) return;
+  stopKeyCapture();
+  invoke("cancel_key_capture").catch(() => {});
+}
+
+async function startKeyCapture(path) {
+  const input = $(`[data-cfg="${path}"]`);
+  const btn = $(`[data-capture="${path}"]`);
+  if (!input || !btn || !configView) return;
+  if (capturing && capturing.path === path) {
+    cancelKeyCapture();
+    return;
+  }
+  if (capturing) cancelKeyCapture();
+  const field = input.closest(".key-field");
+  const seq = ++captureSeq;
+  capturing = { path, input, btn, field, seq };
+  btn.textContent = "Cancelar";
+  btn.classList.add("capturing");
+  btn.setAttribute("aria-pressed", "true");
+  if (field) field.classList.add("capturing");
+  input.blur();
+  addLog("capturando tecla — aperte a tecla ou o botão do mouse (Esc cancela)…", "info");
+  toast("Aperte a tecla ou o botão do mouse (Esc cancela)", "info");
+  let res;
+  try {
+    res = await invoke("capture_next_key", { timeoutMs: 15000 });
+  } catch (e) {
+    if (capturing && capturing.seq === seq) {
+      stopKeyCapture();
+      toast(`captura: ${errText(e)}`, "err");
+    }
+    return;
+  }
+  if (!capturing || capturing.seq !== seq) return;
+  if (res && res.reason === "key" && res.key) {
+    applyCapturedKey(res.key);
+    return;
+  }
+  stopKeyCapture();
+  if (!res) return;
+  addLog(`captura: ${res.reason}${res.key ? ` (${res.key})` : ""}`, "info");
+  if (res.reason === "reserved") {
+    toast("botão esquerdo/direito do mouse é reservado — use o lateral (X1/X2) ou o do meio", "err");
+  } else if (res.reason === "blur") {
+    toast("captura cancelada: a janela do hub perdeu o foco", "info");
+  } else if (res.reason === "timeout") {
+    toast("captura: tempo esgotado — clique em Capturar e tente de novo", "info");
+  } else {
+    addLog("captura de tecla cancelada.", "info");
+  }
+}
+
+function applyCapturedKey(name) {
+  if (!capturing || !configView) return;
+  const { path, input } = capturing;
+  const id = path.split(".")[1];
+  input.value = name;
+  cfgSet(configView.config, path, name);
+  setConfigDirty(true);
+  updateConfigOutputs();
+  updateKeysUi();
+  stopKeyCapture();
+  addLog(`tecla ${KEY_FIELD_LABELS[id] || id} definida: ${name} (ainda não salvo)`, "info");
+  toast(`${KEY_FIELD_LABELS[id] || id} = ${keyLabel(name)} (ainda não salvo)`, "ok");
+}
+
 function populateConfig() {
   if (!configView) return;
   $$("[data-cfg]").forEach((el) => {
@@ -613,6 +990,7 @@ function populateConfig() {
     }
   });
   updateConfigOutputs();
+  updateKeysUi();
   setText("#cfg-source", configView.source === "local" ? "config/local.json" : "config/default.json (sem local)");
   setText("#cfg-path", shortPath(configView.path));
   setConfigDirty(false);
@@ -629,6 +1007,7 @@ function onCfgInput(e) {
   else v = el.value;
   cfgSet(configView.config, el.dataset.cfg, v);
   updateConfigOutputs();
+  if (el.dataset.cfg.startsWith("keys.")) updateKeysUi();
   setConfigDirty(true);
 }
 
@@ -796,6 +1175,19 @@ function switchTab(name) {
 
 /* ---------------------------------------------------------------- wiring -- */
 
+$$(".step-head").forEach((head) => {
+  const card = head.closest(".step");
+  if (!card) return;
+  head.addEventListener("click", () => toggleStep(card.id));
+  head.addEventListener("keydown", (e) => {
+    if (e.target.closest("button, a, input, select, textarea")) return;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      toggleStep(card.id);
+    }
+  });
+});
+
 $$(".tab[data-tab]").forEach((t) => t.addEventListener("click", () => switchTab(t.dataset.tab)));
 $$("[data-action]").forEach((btn) => {
   btn.addEventListener("click", () => {
@@ -810,6 +1202,8 @@ $$("[data-action]").forEach((btn) => {
 const closeModal = $("#close-modal");
 function openCloseModal() {
   if (!closeModal) return;
+  const note = $("#close-dirty-note");
+  if (note) note.classList.toggle("hidden", !configDirty);
   closeModal.classList.remove("hidden");
   const btn = $("#btn-close-minimize");
   if (btn) btn.focus();
@@ -822,8 +1216,52 @@ if (closeModal) {
     if (e.target === closeModal) hideCloseModal();
   });
 }
+
+const confirmModal = $("#confirm-modal");
+function openConfirm({ title = "Confirmar", text = "", okLabel = "Confirmar" } = {}) {
+  return new Promise((resolve) => {
+    if (!confirmModal) {
+      resolve(window.confirm(text || title));
+      return;
+    }
+    if (confirmResolver) {
+      const prev = confirmResolver;
+      confirmResolver = null;
+      prev(false);
+    }
+    confirmResolver = resolve;
+    setText("#confirm-title", title);
+    setText("#confirm-text", text);
+    const ok = $("#confirm-ok");
+    if (ok) ok.textContent = okLabel;
+    confirmModal.classList.remove("hidden");
+    const cancel = $("#confirm-cancel");
+    if (cancel) cancel.focus();
+  });
+}
+function finishConfirm(value) {
+  if (confirmModal) confirmModal.classList.add("hidden");
+  const resolve = confirmResolver;
+  confirmResolver = null;
+  if (resolve) resolve(value);
+}
+if (confirmModal) {
+  confirmModal.addEventListener("click", (e) => {
+    if (e.target === confirmModal) finishConfirm(false);
+  });
+  const ok = $("#confirm-ok");
+  if (ok) ok.addEventListener("click", () => finishConfirm(true));
+  const cancel = $("#confirm-cancel");
+  if (cancel) cancel.addEventListener("click", () => finishConfirm(false));
+}
+
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && closeModal && !closeModal.classList.contains("hidden")) hideCloseModal();
+  if (e.key !== "Escape") return;
+  if (confirmModal && !confirmModal.classList.contains("hidden")) {
+    finishConfirm(false);
+    return;
+  }
+  if (closeModal && !closeModal.classList.contains("hidden")) hideCloseModal();
 });
 $$("[data-modal]").forEach((btn) => {
   btn.addEventListener("click", async () => {
@@ -858,6 +1296,9 @@ $$("[data-log]").forEach((btn) => btn.addEventListener("click", () => handleLogT
 $$("[data-cfg]").forEach((el) => {
   el.addEventListener("input", onCfgInput);
   el.addEventListener("change", onCfgInput);
+});
+$$("[data-capture]").forEach((btn) => {
+  btn.addEventListener("click", () => startKeyCapture(btn.dataset.capture));
 });
 const presetSel = $("#preset-select");
 if (presetSel) presetSel.addEventListener("change", renderPresetDesc);

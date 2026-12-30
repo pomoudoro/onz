@@ -24,7 +24,7 @@
         <span class="pill" id="pill-build">build —</span>
         <span class="pill" id="pill-cs2">CS2 —</span>
         <span class="version" id="hub-version">hub v—</span>
-        <button class="btn ghost sm" data-action="quit" title="Encerra o hub, solta botões e fecha o core">Sair</button>
+        <button class="btn ghost sm" data-action="close-app" title="Escolher entre minimizar para a bandeja ou sair do ONZ">Sair</button>
       </div>
     </header>
 
@@ -46,7 +46,6 @@
         <div class="hero-actions">
           <button class="btn accent lg" data-action="play" id="btn-play">Jogar agora</button>
           <button class="btn ghost" data-action="detach" id="btn-detach">Desanexar</button>
-          <button class="btn ghost" data-action="launch-cs2" id="btn-launch">Iniciar CS2</button>
         </div>
       </section>
 
@@ -55,102 +54,56 @@
           <section class="card step" id="step-install">
             <div class="step-head">
               <span class="step-num">01</span>
-              <div>
+              <div class="step-title">
                 <h2>Instalação</h2>
-                <p>Componentes do pacote ONZ nesta instalação.</p>
+                <p class="step-desc">Componentes do pacote ONZ nesta instalação.</p>
+                <p class="step-summary" id="summary-install">—</p>
               </div>
               <span class="badge" data-badge="install">—</span>
+              <button class="step-chev" type="button" aria-expanded="true" aria-controls="body-install" aria-label="Recolher detalhes" title="Expandir/recolher"></button>
             </div>
-            <div class="kv">
-              <div><span>onz-core</span><b id="core-path">—</b></div>
-              <div><span>onz-panel</span><b id="panel-path">—</b></div>
-              <div><span>raiz</span><b id="root-path">—</b></div>
-            </div>
-            <div class="actions">
-              <button class="btn ghost sm" data-action="open-root">Abrir pasta</button>
-              <button class="btn ghost sm" data-action="open-config">Config</button>
-              <button class="btn ghost sm" data-action="open-offsets">Offsets</button>
-              <button class="btn ghost sm" data-action="open-logs">Logs</button>
+            <div class="step-body" id="body-install">
+              <div class="kv">
+                <div><span>onz-core</span><b id="core-path">—</b></div>
+                <div><span>onz-panel</span><b id="panel-path">—</b></div>
+                <div><span>raiz</span><b id="root-path">—</b></div>
+              </div>
+              <div class="actions">
+                <button class="btn ghost sm" data-action="open-root">Abrir pasta</button>
+                <button class="btn ghost sm" data-action="open-config">Config</button>
+                <button class="btn ghost sm" data-action="open-offsets">Offsets</button>
+                <button class="btn ghost sm" data-action="open-logs">Logs</button>
+              </div>
             </div>
           </section>
 
           <section class="card step" id="step-build">
             <div class="step-head">
               <span class="step-num">02</span>
-              <div>
+              <div class="step-title">
                 <h2>Build &amp; offsets</h2>
-                <p>Gate em duas pontas: hashes em disco + dwBuildNumber/signOnState em runtime.</p>
+                <p class="step-desc">Gate em duas pontas: hashes em disco + dwBuildNumber/signOnState em runtime.</p>
+                <p class="step-summary" id="summary-build">—</p>
               </div>
               <span class="badge" data-badge="build">—</span>
+              <button class="step-chev" type="button" aria-expanded="true" aria-controls="body-build" aria-label="Recolher detalhes" title="Expandir/recolher"></button>
             </div>
-            <div class="kv cols-2">
-              <div><span>build alvo</span><b id="build-target">27459479</b></div>
-              <div><span>patch</span><b id="build-patch">—</b></div>
-              <div><span>dwBuildNumber</span><b id="build-dw">—</b></div>
-              <div><span>offsets</span><b id="offsets-count">—</b></div>
-            </div>
-            <div class="actions">
-              <button class="btn" data-action="check-build">Checar build</button>
-              <button class="btn ghost" data-action="sync-offsets">Sincronizar offsets</button>
-            </div>
-            <details class="advanced">
-              <summary>Feed assinado de offsets (opcional)</summary>
-              <input id="feed-url" type="url" spellcheck="false" placeholder="https://.../offsets-manifest.json — vazio usa os offsets incluídos">
-            </details>
-          </section>
-
-          <section class="card step" id="step-update">
-            <div class="step-head">
-              <span class="step-num">05</span>
-              <div>
-                <h2>Atualizações</h2>
-                <p>Updater Tauri 2 assinado (minisign/Ed25519) via GitHub Releases.</p>
+            <div class="step-body" id="body-build">
+              <div class="kv cols-2">
+                <div><span>build alvo</span><b id="build-target">27459479</b></div>
+                <div><span>patch</span><b id="build-patch">—</b></div>
+                <div><span>dwBuildNumber</span><b id="build-dw">—</b></div>
+                <div><span>offsets</span><b id="offsets-count">—</b></div>
               </div>
-              <span class="badge" data-badge="update">—</span>
-            </div>
-            <div class="kv">
-              <div><span>versão atual</span><b id="update-current">—</b></div>
-              <div><span>canal</span><b>GitHub Releases · latest.json</b></div>
-            </div>
-            <div class="actions">
-              <button class="btn ghost" data-action="check-update">Verificar atualização</button>
-              <button class="btn accent" data-action="install-update" id="btn-install-update" hidden>Instalar atualização</button>
-            </div>
-          </section>
-        </div>
-
-        <div class="col">
-          <section class="card step" id="step-cs2">
-            <div class="step-head">
-              <span class="step-num">03</span>
-              <div>
-                <h2>CS2</h2>
-                <p>Abra o jogo e entre em um mapa de treino com bots.</p>
+              <div class="actions">
+                <button class="btn" data-action="check-build">Checar build</button>
+                <button class="btn ghost" data-action="sync-offsets">Sincronizar offsets</button>
               </div>
-              <span class="badge" data-badge="cs2">—</span>
+              <details class="advanced">
+                <summary>Feed assinado de offsets (opcional)</summary>
+                <input id="feed-url" type="url" spellcheck="false" placeholder="https://.../offsets-manifest.json — vazio usa os offsets incluídos">
+              </details>
             </div>
-            <div class="kv">
-              <div><span>processo</span><b id="cs2-status">—</b></div>
-              <div><span>pids</span><b id="cs2-pids">—</b></div>
-            </div>
-          </section>
-
-          <section class="card step" id="step-attach">
-            <div class="step-head">
-              <span class="step-num">04</span>
-              <div>
-                <h2>Sessão</h2>
-                <p>Core read-only + overlay ESP. Os botões são soltos ao desanexar/sair.</p>
-              </div>
-              <span class="badge" data-badge="attach">—</span>
-            </div>
-            <div class="kv">
-              <div><span>onz-core</span><b id="core-status">—</b></div>
-              <div><span>onz-panel</span><b id="panel-status">—</b></div>
-              <div><span>config</span><b id="config-status">—</b></div>
-            </div>
-            <div class="chips" id="config-chips" aria-label="Resumo da configuração ativa"></div>
-            <p class="mini-note" id="last-session-line">Nenhuma sessão registrada ainda.</p>
           </section>
 
           <section class="card terminal mini" id="activity-card">
@@ -163,6 +116,73 @@
               </span>
             </div>
             <div id="activity" class="term-body" aria-live="polite"></div>
+          </section>
+        </div>
+
+        <div class="col">
+          <section class="card step" id="step-cs2">
+            <div class="step-head">
+              <span class="step-num">03</span>
+              <div class="step-title">
+                <h2>CS2</h2>
+                <p class="step-desc">Abra o jogo e entre em um mapa de treino com bots.</p>
+                <p class="step-summary" id="summary-cs2">—</p>
+              </div>
+              <span class="badge" data-badge="cs2">—</span>
+              <button class="step-chev" type="button" aria-expanded="true" aria-controls="body-cs2" aria-label="Recolher detalhes" title="Expandir/recolher"></button>
+            </div>
+            <div class="step-body" id="body-cs2">
+              <div class="kv">
+                <div><span>processo</span><b id="cs2-status">—</b></div>
+                <div><span>pids</span><b id="cs2-pids">—</b></div>
+              </div>
+            </div>
+          </section>
+
+          <section class="card step" id="step-attach">
+            <div class="step-head">
+              <span class="step-num">04</span>
+              <div class="step-title">
+                <h2>Sessão</h2>
+                <p class="step-desc">Core read-only + overlay ESP. Os botões são soltos ao desanexar/sair.</p>
+                <p class="step-summary" id="summary-attach">—</p>
+              </div>
+              <span class="badge" data-badge="attach">—</span>
+              <button class="step-chev" type="button" aria-expanded="true" aria-controls="body-attach" aria-label="Recolher detalhes" title="Expandir/recolher"></button>
+            </div>
+            <div class="step-body" id="body-attach">
+              <div class="kv">
+                <div><span>onz-core</span><b id="core-status">—</b></div>
+                <div><span>onz-panel</span><b id="panel-status">—</b></div>
+                <div><span>config</span><b id="config-status">—</b></div>
+              </div>
+              <div class="chips" id="config-chips" aria-label="Resumo da configuração ativa"></div>
+              <p class="mini-note keys-line" id="session-keys">teclas: —</p>
+              <p class="mini-note" id="last-session-line">Nenhuma sessão registrada ainda.</p>
+            </div>
+          </section>
+
+          <section class="card step" id="step-update">
+            <div class="step-head">
+              <span class="step-num">05</span>
+              <div class="step-title">
+                <h2>Atualizações</h2>
+                <p class="step-desc">Updater Tauri 2 assinado (minisign/Ed25519) via GitHub Releases.</p>
+                <p class="step-summary" id="summary-update">—</p>
+              </div>
+              <span class="badge" data-badge="update">—</span>
+              <button class="step-chev" type="button" aria-expanded="true" aria-controls="body-update" aria-label="Recolher detalhes" title="Expandir/recolher"></button>
+            </div>
+            <div class="step-body" id="body-update">
+              <div class="kv">
+                <div><span>versão atual</span><b id="update-current">—</b></div>
+                <div><span>canal</span><b>GitHub Releases · latest.json</b></div>
+              </div>
+              <div class="actions">
+                <button class="btn ghost" data-action="check-update">Verificar atualização</button>
+                <button class="btn accent" data-action="install-update" id="btn-install-update" hidden>Instalar atualização</button>
+              </div>
+            </div>
           </section>
         </div>
       </div>
@@ -382,16 +402,21 @@
             </div>
           </section>
 
-          <section class="card">
+          <section class="card" id="keys-card">
             <div class="card-head">
               <h2>Teclas &amp; panic</h2>
+              <button class="btn ghost sm" data-action="reset-keys" title="Restaurar mira xbutton2/hold, trigger xbutton1/hold e panic end">Restaurar padrão</button>
             </div>
+            <div class="chips keys-summary" id="keys-summary" aria-label="Binds ativas"></div>
             <div class="fields">
-              <label class="field">
+              <div class="field key-field">
                 <span>Mira</span>
-                <input type="text" data-cfg="keys.aim" list="keynames" spellcheck="false" placeholder="xbutton2">
-                <span></span>
-              </label>
+                <div class="key-input">
+                  <input type="text" data-cfg="keys.aim" list="keynames" spellcheck="false" autocomplete="off" placeholder="xbutton2" aria-label="Tecla de mira">
+                  <button class="btn sm key-capture" type="button" data-capture="keys.aim" aria-pressed="false" title="Capturar a próxima tecla ou botão lateral/meio do mouse">Capturar</button>
+                </div>
+                <span class="key-state" id="key-state-aim">—</span>
+              </div>
               <label class="field">
                 <span>Modo mira</span>
                 <select data-cfg="keys.aim_mode">
@@ -401,11 +426,14 @@
                 </select>
                 <span></span>
               </label>
-              <label class="field">
+              <div class="field key-field">
                 <span>Triggerbot</span>
-                <input type="text" data-cfg="keys.triggerbot" list="keynames" spellcheck="false" placeholder="xbutton1">
-                <span></span>
-              </label>
+                <div class="key-input">
+                  <input type="text" data-cfg="keys.triggerbot" list="keynames" spellcheck="false" autocomplete="off" placeholder="xbutton1" aria-label="Tecla do triggerbot">
+                  <button class="btn sm key-capture" type="button" data-capture="keys.triggerbot" aria-pressed="false" title="Capturar a próxima tecla ou botão lateral/meio do mouse">Capturar</button>
+                </div>
+                <span class="key-state" id="key-state-triggerbot">—</span>
+              </div>
               <label class="field">
                 <span>Modo trigger</span>
                 <select data-cfg="keys.triggerbot_mode">
@@ -415,12 +443,15 @@
                 </select>
                 <span></span>
               </label>
-              <label class="field">
+              <div class="field key-field">
                 <span>Panic</span>
-                <input type="text" data-cfg="keys.panic" list="keynames" spellcheck="false" placeholder="end">
-                <span></span>
-              </label>
-              <p class="mini-note">Aceita <code>xbutton1</code>/<code>xbutton2</code> (x1/x2/mouse4/mouse5), <code>end</code>, <code>f1</code>–<code>f16</code>, letras, etc. Botões esquerdo/direito do mouse são reservados. <code>always</code> exige modo <code>always</code>; panic alterna e desarma tudo.</p>
+                <div class="key-input">
+                  <input type="text" data-cfg="keys.panic" list="keynames" spellcheck="false" autocomplete="off" placeholder="end" aria-label="Tecla de panic">
+                  <button class="btn sm key-capture" type="button" data-capture="keys.panic" aria-pressed="false" title="Capturar a próxima tecla ou botão lateral/meio do mouse">Capturar</button>
+                </div>
+                <span class="key-state" id="key-state-panic">—</span>
+              </div>
+              <p class="mini-note">Clique em <b>Capturar</b> e aperte a tecla (ou o botão lateral/meio do mouse) com o hub em foco; clique de novo em <b>Cancelar</b> ou aperte <code>Esc</code> para cancelar. Também dá para digitar direto: <code>xbutton1</code>/<code>xbutton2</code> (x1/x2/mouse4/mouse5), <code>end</code>, <code>f1</code>–<code>f16</code>, letras, etc. Botões esquerdo/direito do mouse são reservados. <code>always</code> exige modo <code>always</code>; panic alterna e desarma tudo.</p>
               <datalist id="keynames">
                 <option value="xbutton2"></option>
                 <option value="xbutton1"></option>
@@ -558,7 +589,19 @@
         <button class="btn danger" data-modal="quit" id="btn-close-quit">Sair do ONZ</button>
         <button class="btn ghost" data-modal="cancel" id="btn-close-cancel">Cancelar</button>
       </div>
+      <p class="mini-note hidden" id="close-dirty-note">Há alterações não salvas na aba Configuração — escolher “Sair do ONZ” descarta essas mudanças.</p>
       <p class="mini-note">Clique no ícone do ONZ na bandeja para reabrir. Depois desta confirmação, o próximo X minimiza direto.</p>
+    </div>
+  </div>
+  <div class="modal-backdrop hidden" id="confirm-modal" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal card">
+      <span class="eyebrow" id="confirm-eyebrow">CONFIRMAR</span>
+      <h2 id="confirm-title">Confirmar</h2>
+      <p class="modal-text" id="confirm-text"></p>
+      <div class="modal-actions">
+        <button class="btn accent" data-confirm="ok" id="confirm-ok">Confirmar</button>
+        <button class="btn ghost" data-confirm="cancel" id="confirm-cancel">Cancelar</button>
+      </div>
     </div>
   </div>
   <div class="toasts" id="toasts" aria-live="polite" aria-atomic="false"></div>

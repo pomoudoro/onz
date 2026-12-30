@@ -360,26 +360,32 @@ Inno Setup per-user `ONZ-Setup-0.2.0.exe`. Arquitetura, comandos e limites em
 
 ---
 
-# Refinamentos v0.2 / config v4 (30/12/2026)
+# Refinamentos v0.2 / config v4 + hub UX/keybinds (30/12/2026)
 
 Lote de melhorias de mira legit + config v4 + presets + testes, detalhado em
 [checklist-melhorias.md](checklist-melhorias.md): keybinds/panic, override
 humano, scope manual, triggerbot seguro, visibilidade/anti-parede, mix de ossos,
-lead por velocidade real, humanizer v4, config v4 e presets `casual`/`pro`/
-`streamer`/`rage`.
+lead por velocidade real, humanizer v4, config v4, presets `casual`/`pro`/
+`streamer`/`rage`, UX do hub (cards recolhíveis por estado) e captura de teclas
+pelo backend Rust.
 
 ## Verificações executadas
 
 | Checagem | Resultado |
 |---|---|
-| `ctest --test-dir build\x64-release --output-on-failure` | 1/1 passed (`onz_core_tests`): 7 grupos PASS — `keys`, `config`, `humanizer`, `override`, `bones`, `target`, `scope` |
-| `cargo test --release` com `ONZ_TEST_SIGNED_MANIFEST` | 8/8 passed (5 testes S2.3 + validação v4, presets/migração, escrita atômica com backup) |
+| `ctest --test-dir build\x64-release --output-on-failure` | 1/1 passed (`onz_core_tests`): 7 grupos PASS — `keys` (inclui `up_arrow`/`down_arrow`/`left_arrow`/`right_arrow`), `config`, `humanizer`, `override`, `bones`, `target`, `scope` |
+| `cargo test --release` com `ONZ_TEST_SIGNED_MANIFEST` | 8/8 passed (5 testes S2.3 + validação v4 com setas underscore, presets/migração, escrita atômica com backup) |
 | `python tools\build_offsets.py --verify` | `VERIFY OK: 19 globais + 51 campos conferem` (`m_vecAbsVelocity` incluído: offset 1016, rva 0x3F8, size 12, Vector) |
 | `onz-core --verify --soak 2` (repo, build 0.2.0) | gate disco/runtime ok; 7/7 PASS; `SMOKE OK`; runtime `Build 27459479` (`dwBuildNumber=14202`), `signOnState=6` |
 | Dry-run CLI 2 s por preset (sem `SendInput`) | default/local, casual, pro, streamer e rage: exit 0, 0 falhas de leitura; rage com `visibilidade_negados=0`; 497 ticks no rage |
-| `tools/package_release.ps1 -SignUpdate` | build C++ + hub OK; stage 14 arquivos/15,0 MB com `config\presets\*.json`; `ONZ-Setup-0.2.0.exe` 5,3 MB assinado; `dist\latest.json` com assinatura idêntica ao `.sig` |
-| Instalação silenciosa em dir temp | exit 0; layout com `config\presets\{casual,pro,streamer,rage}.json`; `onz-core.exe --version` → `onz-core 0.2.0`; `--verify --soak 1` → 7/7 PASS `SMOKE OK`; `--dry-run --preset casual --duration 2` → 245 ticks, 0 falhas, alvo `osso=head visivel=sim`; desinstalação silenciosa exit 0 removeu o diretório |
-| QA visual da UI v4 (hub, 4ª build) | abas Início, Configuração (editor v4 + presets) e Diagnóstico (tiles novos) conferidas em tela; sem capturas arquivadas nesta rodada |
+| `node --check hub\ui\app.js` + `npm run build` | exit 0; hub Tauri 2 release reconstruído com o novo frontend/backend |
+| `tools/package_release.ps1 -SignUpdate` | build C++ + hub OK; stage 14 arquivos/15,1 MB com `config\presets\*.json`; `ONZ-Setup-0.2.0.exe` 5,3 MB (sha256 `0C430BF7…`) assinado; `dist\latest.json` com assinatura idêntica ao `.sig`; `dist\stage\onz-hub.exe` == `hub\src-tauri\target\release\onz-hub.exe` (sha256 `A56DB09B…`) |
+| Instalação silenciosa em dir temp | exit 0; 15 arquivos com `config\presets\{casual,pro,streamer,rage}.json`; `onz-hub.exe` instalado com sha256 == stage; `onz-core.exe --version` → `onz-core 0.2.0`; `--verify --soak 1` → 7/7 PASS `SMOKE OK`; desinstalação silenciosa exit 0 removeu o diretório |
+| Instalação silenciosa sobre `%LOCALAPPDATA%\Programs\ONZ` | exit 0; `config\local.json` e `stats\last-session.json` preservados (sha256 idênticos antes/depois); `config\presets\{casual,pro,streamer,rage}.json` presentes; hub instalado == stage (sha256); `local.json` continua v3 calibrado (`fov=8.0`), mesclado para v4 em memória pelo hub |
+| Hub instalado (`%LOCALAPPDATA%\Programs\ONZ\onz-hub.exe`) | abriu em `Início` com os cards do v0.2 (01/02 recolhidos, 03 CS2 expandido, 04/05 recolhidos) — ver `docs/validation/hub-v0.2-installed.png` |
+| QA visual da UI v0.2 (capturas arquivadas) | `hub-v0.2-inicio.png` (cards recolhidos + CS2 ativo + check de update offline `sem canal`), `hub-v0.2-teclas.png` (Teclas & panic, chips, Capturar, cards v4), `hub-v0.2-diag.png` (tiles + log) e `hub-v0.2-confirm.png` (modal de aplicar preset) |
+| Captura de teclas (input sintético `mouse_event`/`keybd_event`/`SendKeys` com o hub em foco) | `xbutton2` manteve o campo e marcou dirty; `h` capturou no triggerbot (resumo/chip atualizados); `Esc` cancelou sem alterar; clique esquerdo em área neutra devolveu `reserved` com toast; **Restaurar padrão** voltou `xbutton1`; **Descartar mudanças** abriu o modal e restaurou o formulário |
+| Cards do Início (QA ao vivo) | 01/02 recolhidos com pacote/build ok; 03 expandido com CS2 aberto; 04 recolhido (`parada · CS2 aberto, pronto para anexar`) e expandido/recolhido por clique no cabeçalho; 05 recolhido em `não checado` e depois do check offline em `sem canal` + `canal offline · offsets locais seguem valendo` |
 
 ## Limites
 
@@ -387,6 +393,10 @@ lead por velocidade real, humanizer v4, config v4 e presets `casual`/`pro`/
   humano, scope manual, `defer_when_user_firing` e visibilidade foram exercitados
   por testes unitários C++ (`keys`, `override`, `target`, `scope`) e pelo dry-run;
   a mira/RCS/scope/triggerbot com cliques reais segue a evidência S2.3 acima.
+- **Captura de teclas física:** o QA de captura usou input sintético
+  (`mouse_event`/`keybd_event`/`SendKeys`), não mouse/teclado de hardware; valida
+  o polling de `GetAsyncKeyState`, o filtro de foreground por PID e o fluxo de UI,
+  não o clique físico de `XButton1`/`XButton2` em hardware real.
 - **Bots do `cs2_aim`:** a validação ao vivo em partida (casual/community VAC)
   continua pendente; o dry-run foi feito com o CS2 em partida (pid 17320,
   `signOnState=6`) sem envio de input.

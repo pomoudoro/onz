@@ -47,6 +47,7 @@ logs no Explorer.
 | 05 Updater | `check_update` / `install_update` | Consulta o endpoint configurado do `tauri-plugin-updater`; baixa o instalador com verificação minisign e executa o Inno Setup em modo silencioso. |
 | Configuração | `get_config` / `save_config` | Lê `default.json` + `local.json` mesclados (sempre em v4, com `presets[]` embutidos) e grava o local de forma atômica com backup `local.json.bak`. |
 | Presets | `apply_preset` | Valida o nome (`[A-Za-z0-9_-]`), carrega `config/presets/<nome>.json`, valida contra o esquema v4 e grava em `config/local.json` (backup `.bak`). |
+| Teclas & panic | `capture_next_key` / `cancel_key_capture` | Captura a próxima tecla/botão com o hub em foco: polling de `GetAsyncKeyState` a cada 6 ms no backend Rust, confere o PID de `GetForegroundWindow()` contra o processo do hub, devolve `CaptureResult { reason, key }` (`key`/`cancel`/`timeout`/`blur`/`reserved`), `Esc` ou o botão **Cancelar** cancela, modificadores (`shift/ctrl/alt`) são testados por último e clique esquerdo/direito retorna `reserved`. Usa `CAPTURE_GEN` para invalidar capturas antigas. |
 | Acesso rápido | `open_path` | Abre raiz, config, offsets ou logs no Explorer. |
 
 O fechamento da janela esconde para o **tray** (menu: Abrir ONZ Hub, Jogar agora
@@ -67,14 +68,42 @@ A UI tem três abas: **Início** (passos 01–05, status da sessão e atividade)
 **Configuração** (editor completo) e **Diagnóstico** (tiles de engajamentos,
 prova, override humano, segurança, visibilidade, ossos + log).
 
+- **UX do Início (divulgação progressiva):** os cards 01–05 têm cabeçalho
+  clicável com chevron, resumo de uma linha e badge. O estado decide o padrão:
+  **Instalação** recolhe quando o pacote está completo; **Build & offsets**
+  recolhe quando a metadata bate com o alvo (e depois de `check_build` ok),
+  mantendo o resumo `build · campos · patch`; **CS2** expande só com o jogo
+  aberto; **Sessão** expande só quando `onz-core` está anexado (parado vira
+  `parada · CS2 aberto, pronto para anexar` ou `parada · sem core/overlay`);
+  **Atualizações** expande só quando há versão disponível, e o check offline
+  colapsa para `sem canal` + `canal offline · offsets locais seguem valendo`.
+  Transições de estado (CS2 abriu, anexou, update apareceu) descartam o
+  expandir/recolher manual anterior e reabrem/fecham sozinhas. **Atividade**
+  segue sempre visível na coluna esquerda.
 - **Editor v4:** cards Mira (enabled, tick, lead, FOV, osso, alvo, histerese,
   `visible_only`, `visibility_grace_ms`, `max_distance_m`, `bone_mix`,
   `bone_mix_distance_bias`, ignore_teammates), Humanizer (base + perfis por arma,
   `correction_tau_ms`, `duration_jitter_pct`, `arc_pct`, `lock_stop_only` e bloco
   `override_*`), RCS, Scope (`mode`, `zoom`, cooldown/hold/release,
   `respect_manual`, `manual_override_ms`), Triggerbot (inclui
-  `defer_when_user_firing`), Teclas & panic (com datalist dos nomes aceitos),
-  Presets, Arquivo e Mouse.
+  `defer_when_user_firing`), Teclas & panic (chips das binds ativas, Capturar,
+  validação client-side espelhando o parser, Restaurar padrão e datalist dos nomes
+  aceitos), Presets, Arquivo e Mouse.
+- **Captura de teclas:** o WebView2 não entrega `XButton1`/`XButton2` ao DOM
+  (viram navegação), então a captura roda no backend Rust com
+  `GetAsyncKeyState` (bits 15 e 0, polling de 6 ms), checando o PID do foreground
+  contra o hub. O botão vira **Cancelar** durante a captura; `Esc` cancela; blur,
+  timeout (15 s) e botão reservado geram toasts/registro próprios. O parser aceita
+  `xbutton1/xbutton2` (+ `x1/x2/mouse4/mouse5`), `mbutton/middle`, teclas de
+  navegação/função/letras/dígitos e setas — `up_arrow`/`down_arrow`/`left_arrow`/
+  `right_arrow` são normalizadas (remove `_`/`-` e lowercase) antes de casar, e o
+  mesmo espelho vale no `keys.cpp` e no validador Rust (teste C++ cobre as 4
+  setas).
+- **Arquivo e confirmação:** alterações não salvas marcam ponto laranja na aba
+  Configuração (`tab.dirty`); aplicar preset, descartar mudanças, carregar padrão
+  e carregar preset abrem modal `#confirm-modal` quando há mudanças no formulário.
+  O modal de fechamento (`#close-modal`) escolhe entre minimizar para a bandeja e
+  sair do ONZ.
 - **Validação:** `validate_config` no backend espelha o core — `version: 4`,
   ranges do plano (ex.: `aim.tick_hz` 10..500, `humanizer.correction_tau_ms`
   1..200, `scope.toggle_cooldown_ms` 20..2000, `triggerbot.delay_ms` 0..1000,
@@ -266,6 +295,13 @@ cargo test --release --manifest-path hub\src-tauri\Cargo.toml verifies_manifest
 | Hub instalado: desanexar | core logou `parada ........ solicitada pelo hub; soltando botoes`, encerrou sessão de 24,6 s/3070 ticks/0 falhas de leitura, 0 sends (CS2 desfocado/suprimido), gravou stats; core e panel encerrados, hub permaneceu |
 | Hub: verificar atualização | sem release pública no repo privado → mensagem honesta `sem atualização acessível no canal de releases: Could not fetch a valid release JSON from the remote` |
 | Desinstalação silenciosa | exit 0; diretório de instalação removido por completo (incluindo `stats/`, sem `local.json` no teste) |
+| Hub v0.2: `ctest` + `cargo test` + `npm run build` (30/12) | `ctest` 1/1 (`onz_core_tests`, 7 grupos, inclui `up_arrow`/`down_arrow`/`left_arrow`/`right_arrow`), `cargo test --release` **8/8 PASS** com `ONZ_TEST_SIGNED_MANIFEST` (inclui validação de setas com underscore), `node --check hub/ui/app.js` exit 0 e hub rebuildado |
+| Hub v0.2: captura de teclas (input sintético `mouse_event`/`keybd_event` com o hub em foco) | `xbutton2` manteve o campo e acendeu dirty; `h` capturou no triggerbot; `Esc` cancelou sem alterar; clique esquerdo em área neutra devolveu `reserved` com toast; **Restaurar padrão** voltou `xbutton1`; **Descartar mudanças** abriu o modal e restaurou o formulário; log registrou os motivos de captura |
+| Hub v0.2: UX dos cards do Início | 01/02 recolhidos com pacote/build ok, 03 CS2 expandido com jogo aberto, 04 Sessão recolhida (`parada · CS2 aberto, pronto para anexar`) e expansível/recolhível por clique, 05 Atualizações recolhida em `não checado` e depois do check offline em `sem canal`/`canal offline · offsets locais seguem valendo`; capturas em `docs/validation/hub-v0.2-{inicio,teclas,diag,confirm}.png` |
+| Reempacote v0.2 (UX/keybinds, 30/12) | `tools/package_release.ps1 -SignUpdate`: stage 14 arquivos/15,1 MB com `config\presets\*.json`; `ONZ-Setup-0.2.0.exe` 5,3 MB (sha256 `0C430BF7…`) assinado; `.sig` + `latest.json` com assinatura idêntica; hub do stage == `target\release\onz-hub.exe` (sha256 `A56DB09B…`) |
+| Instalação silenciosa em dir temp (pacote novo) | exit 0; 15 arquivos; presets presentes; `onz-hub.exe` instalado == stage (sha256); `onz-core 0.2.0`; `--verify --soak 1` 7/7 PASS `SMOKE OK`; desinstalação exit 0 removeu o diretório |
+| Instalação silenciosa sobre `%LOCALAPPDATA%\Programs\ONZ` | exit 0; `config\local.json` e `stats\last-session.json` preservados (sha256 idênticos); `config\presets\{casual,pro,streamer,rage}.json` presentes; `onz-hub.exe` instalado == stage (sha256); `local.json` v3 calibrado (`fov 8.0`) preservado |
+| Hub instalado (novo pacote) | abriu em `Início` com os cards v0.2 (01/02 recolhidos, 03 CS2 expandido, 04/05 recolhidos) — `docs/validation/hub-v0.2-installed.png` |
 
 ### Limites do que foi verificado
 
@@ -279,6 +315,11 @@ cargo test --release --manifest-path hub\src-tauri\Cargo.toml verifies_manifest
   desfocado/minimizado (guarda de foco suprimiu SendInput, 0 sends). A validação
   de mira/RCS/scope/triggerbot com input real é a evidência S2.3 de
   `docs/validation.md`; o hub só orquestra os mesmos binários.
+- **Captura de teclas físico vs sintético:** o QA da captura usou input
+  sintético (`mouse_event`, `keybd_event` e `SendKeys`) com o hub em foco — valida
+  o polling de `GetAsyncKeyState`, o filtro de foreground por PID e o fluxo de
+  UI, mas não um clique/tecla de hardware físico nem o comportamento de
+  `XButton1`/`XButton2` em mouse real; a lógica de captura é a mesma.
 - **Painel:** `onz-panel.exe` instalado é o overlay ESP atual (S2.1/S2.3, sem
   abas ImGui completas); o hub o inicia como processo separado.
 - **Assinatura Authenticode:** o instalador não tem certificado de código
@@ -299,5 +340,6 @@ installer/onz.iss                       instalador Inno Setup per-user
 tools/package_release.ps1               build + stage + ISCC + assinatura/latest.json
 tools/sign_offsets_feed.py              manifesto Ed25519 do feed de offsets
 docs/validation/hub-s2.3-*.png          capturas da UI instalada (S2.3)
+docs/validation/hub-v0.2-*.png          capturas da UI v0.2 (Início recolhido, Teclas & panic, Diagnóstico, modal, hub instalado)
 docs/checklist-melhorias.md             checklist do lote v0.2/config v4 (core, hub, presets, testes, pacote)
 ```

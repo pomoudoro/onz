@@ -95,6 +95,10 @@ void test_keys() {
     check(parse_key_name("xbutton2", vk, always, &err) && vk == VK_XBUTTON2 && !always, "xbutton2 parse");
     check(parse_key_name("end", vk, always, &err) && vk == VK_END, "end parse");
     check(parse_key_name("f8", vk, always, &err) && vk == VK_F8, "f8 parse");
+    check(parse_key_name("up_arrow", vk, always, &err) && vk == VK_UP, "up_arrow parse");
+    check(parse_key_name("down_arrow", vk, always, &err) && vk == VK_DOWN, "down_arrow parse");
+    check(parse_key_name("left_arrow", vk, always, &err) && vk == VK_LEFT, "left_arrow parse");
+    check(parse_key_name("right_arrow", vk, always, &err) && vk == VK_RIGHT, "right_arrow parse");
     check(parse_key_name("a", vk, always, &err) && vk == 'A' && !always, "a parse");
     check(parse_key_name("always", vk, always, &err) && always, "always parse");
     check(!parse_key_name("lbutton", vk, always, &err), "rejeita lbutton");

@@ -36,8 +36,10 @@ constexpr NamedKey kNamedKeys[] = {
     {"pause", VK_PAUSE}, {"scroll", VK_SCROLL}, {"scrolllock", VK_SCROLL}, {"capslock", VK_CAPITAL},
     {"numlock", VK_NUMLOCK}, {"tab", VK_TAB}, {"space", VK_SPACE}, {"enter", VK_RETURN}, {"return", VK_RETURN},
     {"esc", VK_ESCAPE}, {"escape", VK_ESCAPE}, {"backspace", VK_BACK},
-    {"up", VK_UP}, {"down", VK_DOWN}, {"up_arrow", VK_UP}, {"down_arrow", VK_DOWN},
-    {"left_arrow", VK_LEFT}, {"right_arrow", VK_RIGHT},
+    // norm_key remove '_' e '-'; os nomes aqui já estão normalizados ("up_arrow"
+    // digitado vira "uparrow" e casa com a entrada).
+    {"up", VK_UP}, {"down", VK_DOWN}, {"uparrow", VK_UP}, {"downarrow", VK_DOWN},
+    {"leftarrow", VK_LEFT}, {"rightarrow", VK_RIGHT},
     {"shift", VK_SHIFT}, {"lshift", VK_LSHIFT}, {"rshift", VK_RSHIFT},
     {"ctrl", VK_CONTROL}, {"control", VK_CONTROL}, {"lctrl", VK_LCONTROL}, {"rctrl", VK_RCONTROL},
     {"alt", VK_MENU}, {"lalt", VK_LMENU}, {"ralt", VK_RMENU},
