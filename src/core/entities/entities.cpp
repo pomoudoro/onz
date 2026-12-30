@@ -28,10 +28,76 @@ constexpr const char* kFieldActiveWeapon = "CPlayer_WeaponServices.m_hActiveWeap
 constexpr const char* kFieldAttrManager = "C_EconEntity.m_AttributeManager";
 constexpr const char* kFieldAttrItem = "C_AttributeContainer.m_Item";
 constexpr const char* kFieldItemDefIndex = "C_EconItemView.m_iItemDefinitionIndex";
+constexpr const char* kFieldIsScoped = "C_CSPlayerPawn.m_bIsScoped";
+constexpr const char* kFieldShotsFired = "C_CSPlayerPawn.m_iShotsFired";
+constexpr const char* kFieldIdEntIndex = "C_CSPlayerPawn.m_iIDEntIndex";
+constexpr const char* kFieldCameraServices = "C_BasePlayerPawn.m_pCameraServices";
+constexpr const char* kFieldViewPunch = "CPlayer_CameraServices.m_vecCsViewPunchAngle";
+constexpr const char* kFieldWeaponMode = "C_CSWeaponBase.m_weaponMode";
+constexpr const char* kFieldAccuracyPenalty = "C_CSWeaponBase.m_fAccuracyPenalty";
+constexpr const char* kFieldRecoilIndex = "C_CSWeaponBase.m_iRecoilIndex";
+constexpr const char* kFieldRecoilIndexFloat = "C_CSWeaponBase.m_flRecoilIndex";
+constexpr const char* kFieldZoomLevel = "C_CSWeaponBaseGun.m_zoomLevel";
+constexpr const char* kFieldMyWeapons = "CPlayer_WeaponServices.m_hMyWeapons";
 
 bool is_player_team(uint8_t team) noexcept { return team == 2 || team == 3; }
 
 }  // namespace
+
+const std::vector<BoneLink>& skeleton_links() {
+    static const std::vector<BoneLink> links = {
+        {skel::kHead, skel::kNeck},
+        {skel::kNeck, skel::kChest},
+        {skel::kChest, skel::kSpine2},
+        {skel::kSpine2, skel::kSpine1},
+        {skel::kSpine1, skel::kSpine0},
+        {skel::kSpine0, skel::kPelvis},
+        {skel::kNeck, skel::kShoulderL},
+        {skel::kShoulderL, skel::kElbowL},
+        {skel::kElbowL, skel::kHandL},
+        {skel::kNeck, skel::kShoulderR},
+        {skel::kShoulderR, skel::kElbowR},
+        {skel::kElbowR, skel::kHandR},
+        {skel::kPelvis, skel::kHipL},
+        {skel::kHipL, skel::kKneeL},
+        {skel::kKneeL, skel::kFootHeelL},
+        {skel::kPelvis, skel::kHipR},
+        {skel::kHipR, skel::kKneeR},
+        {skel::kKneeR, skel::kFootHeelR},
+    };
+    return links;
+}
+
+const char* skeleton_bone_name(int bone) {
+    switch (bone) {
+        case skel::kOrigin: return "origin";
+        case skel::kPelvis: return "pelvis";
+        case skel::kSpine0: return "spine0";
+        case skel::kSpine1: return "spine1";
+        case skel::kSpine2: return "spine2";
+        case skel::kNeck: return "neck";
+        case skel::kHead: return "head";
+        case skel::kClavicleL: return "clavicle_l";
+        case skel::kShoulderL: return "shoulder_l";
+        case skel::kElbowL: return "elbow_l";
+        case skel::kHandL: return "hand_l";
+        case skel::kClavicleR: return "clavicle_r";
+        case skel::kShoulderR: return "shoulder_r";
+        case skel::kElbowR: return "elbow_r";
+        case skel::kHandR: return "hand_r";
+        case skel::kHipL: return "hip_l";
+        case skel::kKneeL: return "knee_l";
+        case skel::kFootHeelL: return "foot_l";
+        case skel::kHipR: return "hip_r";
+        case skel::kKneeR: return "knee_r";
+        case skel::kFootHeelR: return "foot_r";
+        case skel::kChest: return "chest";
+        case skel::kGun: return "gun";
+        case skel::kEyeL: return "eye_l";
+        case skel::kEyeR: return "eye_r";
+        default: return "?";
+    }
+}
 
 EntityReader::EntityReader(const IMemoryReader& reader, const Offsets& offsets, uintptr_t client_base)
     : reader_(reader), offsets_(offsets), client_base_(client_base) {}
@@ -204,6 +270,16 @@ std::optional<PawnEntity> EntityReader::read_pawn(uintptr_t pawn, uintptr_t cont
         }
     }
 
+    if (const uint32_t scoped_off = offsets_.field_offset(kFieldIsScoped); scoped_off != kMissing) {
+        if (const auto v = reader_.read<uint8_t>(pawn + scoped_off)) out.is_scoped = (*v != 0);
+    }
+    if (const uint32_t shots_off = offsets_.field_offset(kFieldShotsFired); shots_off != kMissing) {
+        if (const auto v = reader_.read<int32_t>(pawn + shots_off)) out.shots_fired = *v;
+    }
+    if (const uint32_t ident_off = offsets_.field_offset(kFieldIdEntIndex); ident_off != kMissing) {
+        if (const auto v = reader_.read<int32_t>(pawn + ident_off)) out.ident_index = *v;
+    }
+
     const uint32_t name_off = offsets_.field_offset(kFieldPlayerName);
     if (controller != 0 && name_off != kMissing) {
         out.name = trim(reader_.read_cstring(controller + name_off, 64));
@@ -245,6 +321,9 @@ bool EntityReader::scan_players(EntitySnapshot& out) const {
             controller = resolve_index(index);
         }
         if (!controller) continue;
+        if (out.local_controller != 0 && *controller == out.local_controller) {
+            out.local_controller_index = static_cast<int>(index);
+        }
 
         const auto raw_handle = reader_.read<uint32_t>(*controller + controller_pawn_off);
         if (!raw_handle) continue;
@@ -261,7 +340,21 @@ bool EntityReader::scan_players(EntitySnapshot& out) const {
 
         auto pe = read_pawn(*pawn, *controller, static_cast<int>(handle.index()), out.local_pawn, out.local_controller);
         if (!pe) continue;
+        pe->controller_index = static_cast<int>(index);
         out.players.push_back(std::move(*pe));
+    }
+
+    // Visibilidade aproximada (S2): m_bSpottedByMask bit (indice do controller
+    // local - 1). Confirmado em runtime na 27459479 com o controller local no
+    // indice 1 (bit 0): inimigo na mira/exposto = bit 1; atras de parede/fora
+    // do PVS local = bit 0. Raycast real de oclusao fica para o S3.
+    const int local_slot = out.local_controller_index > 0 ? out.local_controller_index - 1 : -1;
+    for (auto& p : out.players) {
+        if (local_slot >= 0 && local_slot < 64) {
+            p.spotted_by_local = ((p.spotted_mask >> local_slot) & 1ULL) != 0;
+        } else {
+            p.spotted_by_local = p.spotted;
+        }
     }
     return true;
 }
@@ -290,6 +383,118 @@ std::optional<Vec3> EntityReader::read_bone(uintptr_t pawn, uintptr_t scene, int
 
 std::optional<Vec3> EntityReader::read_bone(uintptr_t pawn, int bone_index) const {
     return read_bone(pawn, 0, bone_index);
+}
+
+std::optional<Skeleton> EntityReader::read_skeleton(uintptr_t pawn, uintptr_t scene) const {
+    const uint32_t bone_array_off = offsets_.field_offset(kFieldBoneArray);
+    const uint32_t scene_off = offsets_.field_offset(kFieldScene);
+    if (bone_array_off == kMissing || scene_off == kMissing) return std::nullopt;
+
+    uintptr_t scene_ptr = scene;
+    if (!plausible(scene_ptr)) {
+        if (!plausible(pawn)) return std::nullopt;
+        const auto s = reader_.read_pointer(pawn + scene_off);
+        if (!s || !plausible(*s)) return std::nullopt;
+        scene_ptr = *s;
+    }
+    const auto bones = reader_.read_pointer(scene_ptr + bone_array_off);
+    if (!bones || !plausible(*bones)) return std::nullopt;
+
+    struct RawBone {
+        float x, y, z, scale;
+        float qx, qy, qz, qw;
+    };
+    static_assert(sizeof(RawBone) == kBoneStride, "CTransform deve ter 32 bytes");
+    RawBone raw[skel::kCount]{};
+    if (!reader_.read_bytes(*bones, raw, sizeof(raw))) return std::nullopt;
+
+    Skeleton out;
+    for (int i = 0; i < skel::kCount; ++i) {
+        Vec3 p{raw[i].x, raw[i].y, raw[i].z};
+        if (!p.finite()) continue;
+        if (std::abs(p.x) > 100000.0f || std::abs(p.y) > 100000.0f || std::abs(p.z) > 100000.0f) continue;
+        out.bones[i] = p;
+        out.present_mask |= (1u << i);
+    }
+    if (out.present_mask == 0) return std::nullopt;
+    return out;
+}
+
+std::optional<Skeleton> EntityReader::read_skeleton(uintptr_t pawn) const {
+    return read_skeleton(pawn, 0);
+}
+
+WeaponState EntityReader::read_weapon_state(uintptr_t pawn) const {
+    WeaponState out;
+    if (!plausible(pawn)) return out;
+    const uint32_t ws_off = offsets_.field_offset(kFieldWeaponServices);
+    const uint32_t active_off = offsets_.field_offset(kFieldActiveWeapon);
+    const uint32_t attr_off = offsets_.field_offset(kFieldAttrManager);
+    const uint32_t item_off = offsets_.field_offset(kFieldAttrItem);
+    const uint32_t def_off = offsets_.field_offset(kFieldItemDefIndex);
+    if (ws_off == kMissing || active_off == kMissing || attr_off == kMissing || item_off == kMissing ||
+        def_off == kMissing) {
+        return out;
+    }
+
+    if (const uint32_t off = offsets_.field_offset(kFieldIsScoped); off != kMissing) {
+        if (const auto v = reader_.read<uint8_t>(pawn + off)) out.is_scoped = (*v != 0);
+    }
+    if (const uint32_t off = offsets_.field_offset(kFieldShotsFired); off != kMissing) {
+        if (const auto v = reader_.read<int32_t>(pawn + off)) out.shots_fired = *v;
+    }
+
+    const auto ws = reader_.read_pointer(pawn + ws_off);
+    if (!ws || !plausible(*ws)) return out;
+    const auto raw_handle = reader_.read<uint32_t>(*ws + active_off);
+    if (!raw_handle) return out;
+    const EntityHandle handle{*raw_handle};
+    if (!handle.valid()) return out;
+    const auto weapon = resolve_handle(handle);
+    if (!weapon) return out;
+    const auto def = reader_.read<uint16_t>(*weapon + attr_off + item_off + def_off);
+    if (!def || *def == 0 || *def > 16384) return out;
+
+    out.valid = true;
+    out.weapon = *weapon;
+    out.def_index = static_cast<int>(*def);
+    if (const uint32_t off = offsets_.field_offset(kFieldWeaponMode); off != kMissing) {
+        if (const auto v = reader_.read<int32_t>(*weapon + off)) out.weapon_mode = *v;
+    }
+    if (const uint32_t off = offsets_.field_offset(kFieldZoomLevel); off != kMissing) {
+        if (const auto v = reader_.read<int32_t>(*weapon + off)) out.zoom_level = *v;
+    }
+    if (const uint32_t off = offsets_.field_offset(kFieldRecoilIndex); off != kMissing) {
+        if (const auto v = reader_.read<int32_t>(*weapon + off)) out.recoil_index = *v;
+    }
+    if (const uint32_t off = offsets_.field_offset(kFieldRecoilIndexFloat); off != kMissing) {
+        if (const auto v = reader_.read<float>(*weapon + off); v && std::isfinite(*v)) out.recoil_index_float = *v;
+    }
+    if (const uint32_t off = offsets_.field_offset(kFieldAccuracyPenalty); off != kMissing) {
+        if (const auto v = reader_.read<float>(*weapon + off); v && std::isfinite(*v)) out.accuracy_penalty = *v;
+    }
+    return out;
+}
+
+std::optional<QAngle> EntityReader::read_view_punch(uintptr_t pawn) const {
+    if (!plausible(pawn)) return std::nullopt;
+    const uint32_t cam_off = offsets_.field_offset(kFieldCameraServices);
+    const uint32_t punch_off = offsets_.field_offset(kFieldViewPunch);
+    if (cam_off == kMissing || punch_off == kMissing) return std::nullopt;
+    const auto cam = reader_.read_pointer(pawn + cam_off);
+    if (!cam || !plausible(*cam)) return std::nullopt;
+    const auto punch = reader_.read<QAngle>(*cam + punch_off);
+    if (!punch) return std::nullopt;
+    if (!std::isfinite(punch->pitch) || !std::isfinite(punch->yaw) || !std::isfinite(punch->roll)) return std::nullopt;
+    if (std::fabs(punch->pitch) > 90.0f || std::fabs(punch->yaw) > 180.0f) return std::nullopt;
+    return *punch;
+}
+
+std::optional<uintptr_t> EntityReader::resolve_entity_handle_value(int raw) const {
+    if (raw <= 0) return std::nullopt;
+    const uint32_t idx = static_cast<uint32_t>(raw) & 0x7FFFu;
+    if (idx == 0) return std::nullopt;
+    return resolve_index(idx);
 }
 
 std::optional<Vec3> EntityReader::read_eye(uintptr_t pawn) const {

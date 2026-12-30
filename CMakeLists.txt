@@ -30,6 +30,7 @@ add_executable(onz-core
   src/core/human/human.cpp
   src/core/config/config.cpp
   src/core/stats/stats.cpp
+  src/core/session/session.cpp
 )
 
 target_include_directories(onz-core PRIVATE
@@ -61,5 +62,55 @@ target_link_libraries(onz-core PRIVATE
 )
 
 set_target_properties(onz-core PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
+)
+
+add_executable(onz-panel
+  src/panel/main.cpp
+  src/panel/overlay.cpp
+  src/core/common.cpp
+  src/core/proc/proc.cpp
+  src/core/mem/mem.cpp
+  src/core/offsets/offsets.cpp
+  src/core/gate/gate.cpp
+  src/core/entities/entities.cpp
+  src/core/target/target.cpp
+  src/core/human/human.cpp
+  src/core/config/config.cpp
+  src/core/stats/stats.cpp
+  src/core/aim/aim.cpp
+  src/core/session/session.cpp
+)
+
+target_include_directories(onz-panel PRIVATE
+  src
+  third_party
+)
+
+target_compile_definitions(onz-panel PRIVATE
+  WIN32_LEAN_AND_MEAN
+  NOMINMAX
+  UNICODE
+  _UNICODE
+  ONZ_VERSION="${PROJECT_VERSION}"
+)
+
+target_compile_options(onz-panel PRIVATE
+  /W4
+  /permissive-
+  /utf-8
+  /Zc:__cplusplus
+  /EHsc
+)
+
+target_link_libraries(onz-panel PRIVATE
+  psapi
+  bcrypt
+  user32
+  winmm
+  gdiplus
+)
+
+set_target_properties(onz-panel PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin"
 )
