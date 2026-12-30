@@ -617,7 +617,7 @@ int cmd_run(const Args& args, bool live) {
                      bindings.aim.name().c_str(), key_mode_name(bindings.aim.mode),
                      bindings.triggerbot.name().c_str(), key_mode_name(bindings.triggerbot.mode),
                      bindings.panic.name().c_str()));
-        log_info(fmt("humanizer .... tau=%.0fms duracao_jitter=%.0f%% arco=%.0f%% lock_stop_only=%s override=%s(%.2fdeg/%.0fms pausa %.0fms) graca=%.0fms",
+        log_info(fmt("humanizer .... tau=%.0fms duracao_jitter=%.0f%% arco=%.0f%% lock_stop_only=%s override=%s(acum %.1fdeg/%.0fms pausa %.0fms) graca=%.0fms",
                      cfg.humanizer.correction_tau_ms, cfg.humanizer.duration_jitter_pct, cfg.humanizer.arc_pct,
                      cfg.humanizer.lock_stop_only ? "sim" : "nao", cfg.humanizer.override_enabled ? "sim" : "nao",
                      cfg.humanizer.override_residual_deg, cfg.humanizer.override_window_ms,
@@ -638,22 +638,22 @@ int cmd_run(const Args& args, bool live) {
         return g_stop.load() ||
                (stop_event != nullptr && WaitForSingleObject(stop_event, 0) == WAIT_OBJECT_0);
     };
-    const ULONGLONG wall_start = GetTickCount64();
-    const ULONGLONG deadline = args.duration_seconds > 0
-                                   ? wall_start + static_cast<ULONGLONG>(args.duration_seconds) * 1000ULL
-                                   : 0;
+    const double wall_start = monotonic_ms();
+    const double deadline = args.duration_seconds > 0
+                                ? wall_start + static_cast<double>(args.duration_seconds) * 1000.0
+                                : 0.0;
 
     // Espera a partida (signOnState FULL) se necessario, respeitando o deadline.
     int state = read_sign_on_state(reader, off, engine2);
     if (state < kSignOnStateFull) {
         log_info(fmt("aguardando ... signOnState=%d (precisa >= %d/em partida)", state, kSignOnStateFull));
-        const ULONGLONG wait_start = GetTickCount64();
-        const ULONGLONG wait_limit = deadline != 0 ? deadline : wait_start + 10000ULL;
-        while (!stop_requested() && (deadline == 0 || GetTickCount64() < deadline) &&
+        const double wait_start = monotonic_ms();
+        const double wait_limit = deadline != 0.0 ? deadline : wait_start + 10000.0;
+        while (!stop_requested() && (deadline == 0.0 || monotonic_ms() < deadline) &&
                check_process_alive(a.process)) {
             state = read_sign_on_state(reader, off, engine2);
             if (state >= kSignOnStateFull) break;
-            if (GetTickCount64() >= wait_limit) break;
+            if (monotonic_ms() >= wait_limit) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     }
@@ -676,15 +676,15 @@ int cmd_run(const Args& args, bool live) {
         height = 1080;
     }
 
-    const double period_ms = 1000.0 / cfg.aim.tick_hz;
-    double next_tick = static_cast<double>(GetTickCount64());
+    const double period_ms = 1000.0 / static_cast<double>(cfg.aim.tick_hz);
+    double next_tick = monotonic_ms();
     std::array<float, 16> matrix{};
     bool have_matrix = false;
     int last_target = -1;
     int dry_last_target = -1;
-    ULONGLONG last_dims = GetTickCount64();
-    ULONGLONG last_state = GetTickCount64();
-    ULONGLONG last_log = 0;
+    double last_dims = monotonic_ms();
+    double last_state = monotonic_ms();
+    double last_log = 0.0;
     bool warned_focus = false;
     bool warned_disabled = false;
     int read_failures = 0;
@@ -698,18 +698,18 @@ int cmd_run(const Args& args, bool live) {
     float sent_yaw_deg = 0.0f;    // graus efetivamente enviados no tick anterior
     float sent_pitch_deg = 0.0f;  // (alimenta o detector de override humano)
 
-    auto release_buttons = [&](ULONGLONG now_ms) {
+    auto release_buttons = [&](double now_ms) {
         if (scope.right_down()) ++report.counters.scope_releases;
         if (trigger.holding()) ++report.counters.trigger_releases;
-        scope.cancel(mouse, static_cast<uint64_t>(now_ms));
+        scope.cancel(mouse, now_ms);
         trigger.reset(mouse);
         if (mouse.any_down()) (void)mouse.release_all();
     };
 
     try {
         while (!stop_requested()) {
-            const ULONGLONG now = GetTickCount64();
-            if (deadline != 0 && now >= deadline) break;
+            const double now = monotonic_ms();
+            if (deadline != 0.0 && now >= deadline) break;
             if (!check_process_alive(a.process)) {
                 log_error("ERRO: cs2.exe encerrou durante a sessao");
                 break;
@@ -733,7 +733,7 @@ int cmd_run(const Args& args, bool live) {
                 kf = poll_keys(bindings, keygate);
                 if (!focused && prev_focused) {
                     if (!human.idle()) {
-                        (void)human.abort(static_cast<uint64_t>(now), AbortReason::FocusLost);
+                        (void)human.abort(now, AbortReason::FocusLost);
                         ++report.counters.focus_aborts;
                         log_warn("pausa ........ CS2 fora de foco: engajamento abortado");
                     }
@@ -750,7 +750,7 @@ int cmd_run(const Args& args, bool live) {
                 if (kf.panic_toggled) {
                     if (kf.panic) {
                         ++report.counters.panic_events;
-                        (void)human.abort(static_cast<uint64_t>(now), AbortReason::Panic);
+                        (void)human.abort(now, AbortReason::Panic);
                         lead.reset();
                         override_det.reset();
                         sent_yaw_deg = 0.0f;
@@ -811,25 +811,30 @@ int cmd_run(const Args& args, bool live) {
                     const bool gate_open_now =
                         focused && !kf.panic &&
                         ((cfg.aim.enabled && kf.aim) || (cfg.triggerbot.enabled && kf.trigger));
-                    const bool takeover = override_det.update(static_cast<uint64_t>(now), view_angles, sent_yaw_deg,
-                                                              sent_pitch_deg, gate_open_now);
+                    // So detecta takeover quando a assistencia esta de fato
+                    // conduzindo a mira (Moving/Correcting/Locked). Em Idle ou
+                    // Reacting nada e enviado, entao mexer o mouse nao briga
+                    // com o assist e nao deve pausar/abortar o engajamento.
+                    const bool steering = !human.idle() && human.phase() != HumanPhase::Reacting;
+                    const bool takeover =
+                        override_det.update(now, view_angles, sent_yaw_deg, sent_pitch_deg, gate_open_now && steering);
                     sent_yaw_deg = 0.0f;
                     sent_pitch_deg = 0.0f;
                     if (takeover) {
                         ++report.counters.override_pauses;
-                        (void)human.abort(static_cast<uint64_t>(now), AbortReason::Override);
+                        (void)human.abort(now, AbortReason::Override);
                         lead.reset();
                         if (mouse.any_down() || scope.right_down() || trigger.holding()) release_buttons(now);
                         log_info(fmt("override ..... movimento humano detectado: assistencia pausada por %.0fms",
                                      cfg.humanizer.override_pause_ms));
                     }
-                    override_pause = override_det.active(static_cast<uint64_t>(now));
+                    override_pause = override_det.active(now);
                 }
                 const bool assist_window = live ? (focused && !kf.panic && !override_pause) : true;
                 const bool aim_gate_open = live ? (kf.aim && assist_window) : true;
                 const bool trigger_gate_open = live ? (kf.trigger && assist_window) : true;
                 if (live && !aim_gate_open && !human.idle()) {
-                    if (human.abort(static_cast<uint64_t>(now), AbortReason::KeyRelease)) {
+                    if (human.abort(now, AbortReason::KeyRelease)) {
                         ++report.counters.key_release_aborts;
                         lead.reset();
                         log_info("solta ........ engajamento abortado (tecla de mira/assistencia fechada)");
@@ -860,7 +865,7 @@ int cmd_run(const Args& args, bool live) {
                 RcsStep rstep;
                 if (live) {
                     const bool rcs_armed_tick = rcs_armed && assist_window;
-                    rstep = rcs.update(static_cast<uint64_t>(now), wc, ws.shots_fired, punch, rcs_armed_tick, cfg.rcs);
+                    rstep = rcs.update(now, wc, ws.shots_fired, punch, rcs_armed_tick, cfg.rcs);
                     if (rstep.active) ++report.counters.rcs_ticks;
                     if (rstep.just_started) {
                         ++report.counters.rcs_events;
@@ -906,8 +911,8 @@ int cmd_run(const Args& args, bool live) {
                     aim_view.yaw = normalize_yaw(view_angles.yaw + punch->yaw);
                 }
 
-                const TargetView view = selector.select(snap, entities, aim_view, matrix, width, height, tcfg, wc,
-                                                        static_cast<uint64_t>(now));
+                const TargetView view =
+                    selector.select(snap, entities, aim_view, matrix, width, height, tcfg, wc, now);
                 if (view.unseen_skipped > 0) {
                     report.counters.visibility_denials += static_cast<uint64_t>(view.unseen_skipped);
                 }
@@ -915,7 +920,7 @@ int cmd_run(const Args& args, bool live) {
                 if (view.dropped_unseen) {
                     ++report.counters.visibility_drops;
                     if (!human.idle()) {
-                        (void)human.abort(static_cast<uint64_t>(now), AbortReason::Visibility);
+                        (void)human.abort(now, AbortReason::Visibility);
                         lead.reset();
                         log_info("visibilidade . alvo travado saiu de vista: engajamento abortado");
                     }
@@ -926,8 +931,7 @@ int cmd_run(const Args& args, bool live) {
                     const bool scope_focus = focused && !kf.panic && !override_pause;
                     const bool scope_assist_armed =
                         (aim_gate_open && cfg.aim.enabled) || (trigger_gate_open && cfg.triggerbot.enabled);
-                    sstep = scope.tick(static_cast<uint64_t>(now), wc, ws, view.valid, cfg.scope, mouse, scope_focus,
-                                       scope_assist_armed);
+                    sstep = scope.tick(now, wc, ws, view.valid, cfg.scope, mouse, scope_focus, scope_assist_armed);
                     if (sstep.armed) ++report.counters.scope_ticks;
                     if (sstep.clicked) {
                         ++report.counters.scope_clicks;
@@ -955,7 +959,7 @@ int cmd_run(const Args& args, bool live) {
                     tctx.focused = assist_window;
                     tctx.gate_open = trigger_gate_open;
                     tctx.user_firing = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
-                    tctx.now_ms = static_cast<uint64_t>(now);
+                    tctx.now_ms = now;
                     const TriggerStep tstep = trigger.tick(tctx, cfg.triggerbot, mouse);
                     auto& tc = report.counters;
                     if (tstep.armed) ++tc.trigger_ticks;
@@ -1016,9 +1020,9 @@ int cmd_run(const Args& args, bool live) {
                         }
                     } else {
                         human.set_bone(view.target.bone);
-                        const Vec3 lead_pt = lead.predict_point(
-                            view.target.entity_index, view.target.aim_point, view.target.velocity,
-                            view.target.has_velocity, static_cast<uint64_t>(now), cfg.aim.lead_ms);
+                        const Vec3 lead_pt = lead.predict_point(view.target.entity_index, view.target.aim_point,
+                                                                view.target.velocity, view.target.has_velocity, now,
+                                                                cfg.aim.lead_ms);
                         const QAngle aim_goal =
                             (local && local->has_eye) ? angles_to_point(local->eye, lead_pt) : view.target.desired;
                         const HumanStep step = human.tick(now, view.target.entity_index, aim_view,
@@ -1094,11 +1098,14 @@ int cmd_run(const Args& args, bool live) {
 
         sleep_tick:
             next_tick += period_ms;
-            const double time_now = static_cast<double>(GetTickCount64());
+            const double time_now = monotonic_ms();
             if (next_tick > time_now) {
                 const double remain = next_tick - time_now;
-                if (remain > 0.5) {
+                if (remain > 0.05) {
                     std::this_thread::sleep_for(std::chrono::microseconds(static_cast<long long>(remain * 1000.0)));
+                }
+                while (monotonic_ms() < next_tick) {
+                    std::this_thread::yield();
                 }
             } else if (time_now - next_tick > period_ms * 4.0) {
                 next_tick = time_now;
@@ -1117,14 +1124,14 @@ int cmd_run(const Args& args, bool live) {
         if (stop_event != nullptr && WaitForSingleObject(stop_event, 0) == WAIT_OBJECT_0) {
             log_info("parada ........ solicitada pelo hub; soltando botoes");
         }
-        release_buttons(GetTickCount64());
+        release_buttons(monotonic_ms());
     }
     (void)mouse.release_all();
     if (stop_event) CloseHandle(stop_event);
     timeEndPeriod(1);
     SetConsoleCtrlHandler(console_ctrl_handler, FALSE);
 
-    const ULONGLONG wall_end = GetTickCount64();
+    const double wall_end = monotonic_ms();
     if (!human.idle()) (void)human.abort(wall_end, AbortReason::SessionEnd);
     report.engagements = human.take_finished();
     report.ended_at = now_iso8601();

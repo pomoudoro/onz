@@ -563,8 +563,8 @@ fn validate_key_bindings(keys: &serde_json::Map<String, serde_json::Value>) -> R
 
 fn validate_config(config: &serde_json::Value) -> Result<(), String> {
     let obj = config.as_object().ok_or_else(|| "config inválido: raiz precisa ser objeto".to_string())?;
-    if obj.get("version").and_then(|v| v.as_i64()) != Some(4) {
-        return Err("config inválido: version precisa ser 4".into());
+    if obj.get("version").and_then(|v| v.as_i64()) != Some(5) {
+        return Err("config inválido: version precisa ser 5".into());
     }
     let section = |name: &str| -> Result<&serde_json::Map<String, serde_json::Value>, String> {
         obj.get(name)
@@ -618,7 +618,7 @@ fn validate_config(config: &serde_json::Value) -> Result<(), String> {
     check_num(humanizer, "humanizer", "correction_tau_ms", 1.0, 200.0)?;
     check_num(humanizer, "humanizer", "duration_jitter_pct", 0.0, 50.0)?;
     check_num(humanizer, "humanizer", "arc_pct", 0.0, 50.0)?;
-    check_num(humanizer, "humanizer", "override_residual_deg", 0.05, 5.0)?;
+    check_num(humanizer, "humanizer", "override_residual_deg", 0.5, 15.0)?;
     check_num(humanizer, "humanizer", "override_window_ms", 10.0, 500.0)?;
     check_num(humanizer, "humanizer", "override_pause_ms", 50.0, 2000.0)?;
 
@@ -763,6 +763,23 @@ fn read_presets(root: &Path) -> Vec<PresetView> {
     out
 }
 
+// Config v4 -> v5: override_residual_deg passou de residuo por tick (0.25deg)
+// para deslocamento manual acumulado dentro da janela (2.5deg/80ms). Eleva
+// valores antigos para o novo default e preserva valores mais altos.
+fn migrate_merged_config(mut config: serde_json::Value, local_version: i64) -> serde_json::Value {
+    if local_version < 5 {
+        if let Some(h) = config.get_mut("humanizer").and_then(|v| v.as_object_mut()) {
+            let old = h
+                .get("override_residual_deg")
+                .and_then(|v| v.as_f64())
+                .filter(|v| v.is_finite())
+                .unwrap_or(2.5);
+            h.insert("override_residual_deg".into(), serde_json::json!(old.max(2.5)));
+        }
+    }
+    config
+}
+
 fn read_config_view(layout: &Layout) -> Result<ConfigView, String> {
     let local_path = layout.root.join("config").join("local.json");
     let default_path = layout.root.join("config").join("default.json");
@@ -774,8 +791,9 @@ fn read_config_view(layout: &Layout) -> Result<ConfigView, String> {
         let text = fs::read_to_string(&local_path).map_err(|e| format!("local.json: {e}"))?;
         let local_config: serde_json::Value =
             serde_json::from_str(&text).map_err(|e| format!("local.json inválido: {e}"))?;
-        // Campos novos (v4) entram pelos defaults mesmo que o local.json seja antigo.
-        let mut config = merge_json(&default_config, &local_config);
+        let local_version = local_config.get("version").and_then(|v| v.as_i64()).unwrap_or(1);
+        // Campos novos entram pelos defaults mesmo que o local.json seja antigo.
+        let mut config = migrate_merged_config(merge_json(&default_config, &local_config), local_version);
         if let (serde_json::Value::Object(map), Some(ver)) = (&mut config, default_config.get("version")) {
             map.insert("version".into(), ver.clone());
         }
@@ -2106,7 +2124,8 @@ mod tests {
         let layout = detect_layout();
         let text = fs::read_to_string(layout.root.join("config").join("default.json")).unwrap();
         let mut cfg: serde_json::Value = serde_json::from_str(&text).unwrap();
-        validate_config(&cfg).expect("default.json v4 válido");
+        validate_config(&cfg).expect("default.json v5 válido");
+        assert_eq!(cfg["version"], 5);
 
         cfg["aim"]["fov_deg"] = serde_json::json!(200.0);
         assert!(validate_config(&cfg).unwrap_err().contains("aim.fov_deg"));
@@ -2123,9 +2142,11 @@ mod tests {
         cfg["aim"]["visibility_grace_ms"] = serde_json::json!(5000.0);
         assert!(validate_config(&cfg).unwrap_err().contains("aim.visibility_grace_ms"));
         cfg["aim"]["visibility_grace_ms"] = serde_json::json!(100.0);
-        cfg["humanizer"]["override_residual_deg"] = serde_json::json!(9.0);
+        cfg["humanizer"]["override_residual_deg"] = serde_json::json!(20.0);
         assert!(validate_config(&cfg).unwrap_err().contains("humanizer.override_residual_deg"));
         cfg["humanizer"]["override_residual_deg"] = serde_json::json!(0.25);
+        assert!(validate_config(&cfg).unwrap_err().contains("humanizer.override_residual_deg"));
+        cfg["humanizer"]["override_residual_deg"] = serde_json::json!(2.5);
         cfg["scope"]["manual_override_ms"] = serde_json::json!(1.0);
         assert!(validate_config(&cfg).unwrap_err().contains("scope.manual_override_ms"));
         cfg["scope"]["manual_override_ms"] = serde_json::json!(1500.0);
@@ -2160,7 +2181,7 @@ mod tests {
         assert_eq!(names, vec!["casual", "pro", "streamer", "rage"]);
         for p in &presets {
             validate_config(&p.config).unwrap_or_else(|e| panic!("preset {} inválido: {e}", p.name));
-            assert_eq!(p.config["version"], 4);
+            assert_eq!(p.config["version"], 5);
         }
         assert!(!presets[0].config["triggerbot"]["enabled"].as_bool().unwrap());
         assert!(presets[3].config["triggerbot"]["enabled"].as_bool().unwrap());
@@ -2168,7 +2189,7 @@ mod tests {
         assert!(load_preset_file(&layout.root, "../evil").is_err());
         assert!(load_preset_file(&layout.root, "inexistente").is_err());
 
-        // local.json v3 antigo: merge com defaults v4 preenche keys/visible_only/etc.
+        // local.json v3 antigo: merge com defaults v5 preenche keys/visible_only/etc.
         let default_text = fs::read_to_string(layout.root.join("config").join("default.json")).unwrap();
         let default_config: serde_json::Value = serde_json::from_str(&default_text).unwrap();
         let old_local = serde_json::json!({
@@ -2176,14 +2197,32 @@ mod tests {
             "aim": { "enabled": true, "fov_deg": 6.5 },
             "triggerbot": { "enabled": true }
         });
-        let mut merged = merge_json(&default_config, &old_local);
+        let mut merged = migrate_merged_config(merge_json(&default_config, &old_local), 3);
         merged["version"] = default_config["version"].clone();
-        validate_config(&merged).expect("migração v3->v4 válida");
+        validate_config(&merged).expect("migração v3->v5 válida");
         assert_eq!(merged["aim"]["fov_deg"], 6.5);
         assert_eq!(merged["aim"]["visible_only"], true);
         assert_eq!(merged["keys"]["aim"], "xbutton2");
         assert_eq!(merged["triggerbot"]["enabled"], true);
         assert_eq!(merged["triggerbot"]["defer_when_user_firing"], true);
+        assert_eq!(merged["humanizer"]["override_residual_deg"], 2.5);
+
+        // local.json v4 (override 0.25 por tick) migra para 2.5 acumulado;
+        // valor antigo mais alto (3.0) e preservado.
+        let old_v4 = serde_json::json!({
+            "version": 4,
+            "humanizer": { "override_residual_deg": 0.25 }
+        });
+        let mut m4 = migrate_merged_config(merge_json(&default_config, &old_v4), 4);
+        m4["version"] = default_config["version"].clone();
+        validate_config(&m4).expect("migração v4->v5 válida");
+        assert_eq!(m4["humanizer"]["override_residual_deg"], 2.5);
+        let old_v4_hi = serde_json::json!({
+            "version": 4,
+            "humanizer": { "override_residual_deg": 3.0 }
+        });
+        let m4_hi = migrate_merged_config(merge_json(&default_config, &old_v4_hi), 4);
+        assert_eq!(m4_hi["humanizer"]["override_residual_deg"], 3.0);
     }
 
     #[test]

@@ -64,8 +64,8 @@ Contratos invioláveis:
 ```text
 CMakeLists.txt / CMakePresets.json   build x64 (Ninja + MSVC 14.44, /MT)
 offsets/builds/27459479/build.json   build alvo: hashes, steam.inf, manifest
-config/default.json                  config versionada v4 (mira, humanizer, RCS/scope/triggerbot, keys)
-config/presets/*.json                presets v4: casual, pro, streamer, rage
+config/default.json                  config versionada v5 (mira, humanizer, RCS/scope/triggerbot, keys)
+config/presets/*.json                presets v5: casual, pro, streamer, rage
 tools/devshell.ps1                   inicializa MSVC + Windows SDK na sessão
 tools/bootstrap_sdk.ps1              Windows SDK C++ via NuGet (sem admin)
 tools/build_offsets.py               pipeline de offsets (S1.3b)
@@ -84,8 +84,8 @@ tools/package_release.ps1             build + stage + ISCC + assinatura minisign
 tools/sign_offsets_feed.py            manifesto Ed25519 do feed de offsets
 docs/offsets.md                      pipeline/REA dos offsets da build
 docs/hub.md                          arquitetura do hub, feed assinado, updater, instalador e evidências
-docs/validation.md                   evidência das sessões offline (S1.10, S2.2, S2.3), hub e refinamentos v4
-docs/checklist-melhorias.md          checklist do lote de refinamentos v0.2 (config v4) e limites
+docs/validation.md                   evidência das sessões offline (S1.10, S2.2, S2.3), hub, refinamentos v4 e v5
+docs/checklist-melhorias.md          checklist dos lotes de refinamentos v0.2 (config v4/v5) e limites
 third_party/nlohmann/                JSON (MIT)
 ```
 
@@ -195,16 +195,25 @@ ou aceita um caminho direto de arquivo.
   repetição, fallback em cadeia; `bone_mix=true`, `bone_mix_distance_bias=false`).
   O lead usa a velocidade real do alvo (`m_vecAbsVelocity`, EMA por entidade,
   `aim.lead_ms=20`; alvo parado não desloca).
-- **Humanizer v4 (legit):** perfis por classe de arma (`ak`, `m4`, `awp`, `ssg`,
-  `pistol`, `deagle`, `other`) com reação 160–225 ms (faixa 150–300 ms), ease-out,
-  jitter inicial que decai a zero, overshoot + arco lateral (`arc_pct=10`) e
-  variação de duração (`duration_jitter_pct=12`), stop radius 0.08–0.13°,
-  `miss_pct=0`, correção por constante de tempo (`correction_tau_ms=35`) e
-  `lock_stop_only=true` (Locked sem micro-tracking). O detector de override
-  humano (`override_enabled=true`, `override_residual_deg=0.25`,
-  `override_window_ms=80`, `override_pause_ms=300`) pausa a mira quando o jogador
-  puxa o mouse durante o engajamento. `aim.enabled=false` desliga de fato o
-  movimento (modo triggerbot-only).
+- **Humanizer v5 (legit):** perfis por classe de arma (`ak`, `m4`, `awp`, `ssg`,
+  `pistol`, `deagle`, `other`) com reação 160–225 ms (faixa 150–300 ms),
+  **perfil de velocidade em sino** (min-jerk com aceleração e desaceleração;
+  `ease` da arma só desloca o pico), jitter inicial + overshoot + arco lateral
+  (`arc_pct=10`) aplicados como desvio multiplicado por `sin(pi*p)` (zero nas
+  duas pontas), tremor senoidal de 4,5–8,5 Hz modulado pelo mesmo envelope em
+  vez de ruído por tick, variação de duração (`duration_jitter_pct=12`), stop
+  radius 0.08–0.13°, `miss_pct=0`, correção exponencial com `dt` real do QPC
+  (`correction_tau_ms=35`, alpha máx. 0,35) e `lock_stop_only=true` (Locked sem
+  micro-tracking). O objetivo é recalculado a cada tick (alvo em movimento não
+  congela o endpoint) e `Correcting`/`Locked` somam feedforward do deslocamento
+  do alvo ao ganho proporcional. O detector de override humano
+  (`override_enabled=true`, `override_residual_deg=2.5` **acumulado** dentro de
+  `override_window_ms=80`, `override_pause_ms=300`) ignora micro-ajustes e só
+  pausa quando o deslocamento manual somado na janela passa do resíduo; o gate
+  fica fechado durante `Reacting`. Timestamps do loop/humanizer/RCS/scope/
+  triggerbot/lead usam `monotonic_ms()` (QueryPerformanceCounter), não
+  `GetTickCount64` (granularidade medida de 15–16 ms neste PC).
+  `aim.enabled=false` desliga de fato o movimento (modo triggerbot-only).
 - **Teclas e panic (config v4):** `keys.aim` (default `xbutton2`, `hold`),
   `keys.triggerbot` (`xbutton1`, `hold`) e `keys.panic` (`end`); modos
   `hold`/`toggle`/`always` (`always` só para mira/triggerbot). O panic fecha os
@@ -238,14 +247,19 @@ ou aceita um caminho direto de arquivo.
     hold 25 ms → up, cooldown 120 ms. `defer_when_user_firing=true` não injeta
     clique enquanto o botão esquerdo físico está pressionado (`denied_user`).
     Release forçado em perda de foco, desligamento e saída.
-- **Config v4:** `version: 4` adiciona `keys` e os campos de visibilidade/mix de
-  ossos, override humano, scope manual e `defer_when_user_firing`. Migração de
-  `local.json` v1/v2/v3 preserva `mouse`/calibração e herda os defaults v4.
-  `stats` schema 3 inclui `assist` (RCS/scope/triggerbot), `weapon_ticks[7]`,
-  `bone_ticks[3]`, contadores de tecla/foco/panic/override/visibilidade e
+- **Config v5:** `version: 4` adicionou `keys` e os campos de visibilidade/mix de
+  ossos, override humano, scope manual e `defer_when_user_firing`; `version: 5`
+  muda o sentido de `humanizer.override_residual_deg` (de resíduo por tick 0,25°
+  para deslocamento acumulado na janela, default 2,5°, range 0,5–15°). Migração:
+  `local.json` v1/v2/v3 herda os defaults v4/v5; `v4` eleva
+  `override_residual_deg` para pelo menos 2,5° (preserva valores mais altos);
+  `mouse`/calibração são preservados em todas. O hub lê `local.json` antigo,
+  mescla sobre os defaults v5 e migra o residual em memória. `stats` schema 3
+  inclui `assist` (RCS/scope/triggerbot), `weapon_ticks[7]`, `bone_ticks[3]`,
+  contadores de tecla/foco/panic/override/visibilidade e
   `trigger_denied_{weapon,user}`. A validação de ranges do hub espelha o core.
 
-### Presets (config v4)
+### Presets (config v5)
 
 | Preset | Público | FOV | Tick | Lead | Visível | Mix ossos | RCS | Scope | Triggerbot | Teclas |
 |---|---|---:|---:|---:|---|---|---|---|---|---|
@@ -347,6 +361,42 @@ silenciosa sobre `%LOCALAPPDATA%\Programs\ONZ` (exit 0) preservaram
 `config\local.json` e `stats\last-session.json` (sha256 idênticos) e deixaram o
 hub novo instalado (`hub-v0.2-installed.png`).
 
+Diagnóstico e correção da suavidade da mira / config v5 (30/12/2026): causas
+medidas em código e no log real (71 engajamentos e 71 overrides na sessão de
+Deagle) — `GetTickCount64` com granularidade de 15–16 ms mesmo com
+`timeBeginPeriod(1)` (124 ticks a 125 Hz → 62 timestamps repetidos), perfil
+ease-out puro (pico de 17–39% do erro no 1º passo e cauda longa), jitter
+gaussiano por tick inclusive em ticks repetidos, endpoint congelado durante
+`Moving` com correção em V na saída, e `HumanOverrideDetector` comparando
+resíduo por tick (0,25° ≈ 16–31°/s) contra a referência do tick anterior —
+micro-ajuste manual de ~0,26° ou movimento durante `Reacting` disparava takeover,
+pausa de 300 ms e re-engajamento. O lote troca o relógio do loop/humanizer/
+assist/target/calibração por QPC (`monotonic_ms()`), adota perfil em sino
+(min-jerk com aceleração e desaceleração), aplica arco/overshoot/jitter inicial
+como desvio multiplicado por `sin(pi*p)` (zero nas pontas), tremor senoidal de
+4,5–8,5 Hz modulado pelo envelope, objetivo dinâmico com feedforward do alvo em
+`Correcting`/`Locked`, detector de override por janela deslizante acumulada
+(2,5°/80 ms, pausa 300 ms) com gate fechado durante `Reacting` e config v5 com
+migração v4→v5. Probe determinístico (Deagle, 125 Hz, 5°): QPC — passo máximo
+1,133° → 0,605°, pico 142 → 76°/s, 1º passo 22,7% → 1,2% do erro, path 1,14x →
+1,01x, overshoot 0,170° → 0,005°, aquisição 440 → 360 ms; quantizado — passo
+máximo 2,042° → 1,183°, pico 255 → 148°/s, aquisição 448 → 368 ms; alvo a
+40°/s — antes nunca travava (473 passos, path 32,9x), agora trava (247 ms após
+o movimento, 472 ms de aquisição); detector — movimento próprio com 0–2 ticks de
+latência, jitter e 250 Hz = 0 disparos, micro-ajustes (0,4° + 0,2°/tick por 1 s)
+= 0, takeover a 40°/s dispara em 64 ms (2,56° acumulados) e 10–20°/s nunca
+disparam. `ctest` 1/1 PASS (7 grupos), `cargo test --release` 8/8, dry-run com o
+`local.json` v4 real migrou em memória (`override=sim(acum 2.5deg/80ms pausa
+300ms)`). Pacote `-SignUpdate`: `ONZ-Setup-0.2.0.exe` 5.531.315 bytes (sha256
+`D47E100944DF00D47F2115DF286CC24DB7B1AF1B49F986F3379AD2BE2667F728`), stage 14
+arquivos/15,1 MB, hub do stage == release (sha256 `A3CAEB06…`), instalação temp
+(15 arquivos, `--verify --soak 1` 7/7 PASS, dry-run casual 250 ticks/0 falhas) e
+sobre-instalação preservando `config\local.json` (v4/0,25 em disco, migrado para
+2,50° em memória pelo hub) e `stats\last-session.json`; capturas
+`hub-v0.2-v5-installed.png`, `hub-v0.2-v5-config.png` (resíduo 2,50°/janela 80
+ms/pausa 300 ms) e `hub-v0.2-v5-diag.png`. Não houve sessão ao vivo com input
+físico nesta rodada.
+
 Contrato do gate: **disco** = tamanho + sha256 de `cs2.exe`, `client.dll`,
 `engine2.dll` e `csgo/steam.inf` contra `offsets/builds/27459479/build.json` +
 valores do `steam.inf`; **runtime** = `dwBuildNumber` (contador interno do
@@ -361,7 +411,7 @@ Detalhes em [docs/offsets.md](docs/offsets.md).
 ## Escopo
 
 - **v0.1 (S1):** leitura + alvo + ossos + humanizer + calibração + stats + validação offline em bots (concluído).
-- **v0.2 (S2):** polimento de HS por arma (spray/recuo/RCS, perfis finos, AWP com scope e noscope), triggerbot, `onz-panel` (overlay ESP atual; abas ImGui/D3D11 completas pendentes), ESP/skeleton do recorte, bomb, hub/onboarding/updater/instalador (S2.3 concluído) e refinamentos v4 (keybinds/panic, override humano, visibilidade, mix de ossos, lead real, presets) concluídos; hardening/auditoria S2.4 pendente.
+- **v0.2 (S2):** polimento de HS por arma (spray/recuo/RCS, perfis finos, AWP com scope e noscope), triggerbot, `onz-panel` (overlay ESP atual; abas ImGui/D3D11 completas pendentes), ESP/skeleton do recorte, bomb, hub/onboarding/updater/instalador (S2.3 concluído), refinamentos v4 (keybinds/panic, override humano, visibilidade, mix de ossos, lead real, presets) e refinamentos v5 (suavidade da mira: QPC, perfil sino, envelope dos desvios, tremor senoidal, feedforward, override por janela acumulada) concluídos; hardening/auditoria S2.4 pendente.
 - **Fora do B1:** silent aim, resolver, anti-aim, chams, glow, no flash/smoke, third person, no zoom, skin changer.
 - **Research S3:** raycast/visibilidade (wall check), KMDF em VM, HID, DMA, leaked certs (FACEIT/GC) — sem promessa de bypass.
 

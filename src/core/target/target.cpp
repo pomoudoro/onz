@@ -168,11 +168,11 @@ void TargetLead::reset() noexcept {
     entity_index_ = -1;
     have_ = false;
     vel_ = {};
-    last_ms_ = 0;
+    last_ms_ = 0.0;
 }
 
 Vec3 TargetLead::predict_point(int entity_index, const Vec3& aim_point, const Vec3& velocity, bool has_velocity,
-                               uint64_t now_ms, float lead_ms) {
+                               double now_ms, float lead_ms) {
     const float lead_s = clampf(lead_ms, 0.0f, 150.0f) / 1000.0f;
     if (!has_velocity || !velocity.finite() || lead_s <= 0.0f) {
         if (entity_index != entity_index_) {
@@ -189,9 +189,9 @@ Vec3 TargetLead::predict_point(int entity_index, const Vec3& aim_point, const Ve
         vel_ = velocity;
         last_ms_ = now_ms;
     } else {
-        const uint64_t dt = now_ms >= last_ms_ ? now_ms - last_ms_ : 0;
+        const double dt = now_ms >= last_ms_ ? now_ms - last_ms_ : 0.0;
         last_ms_ = now_ms;
-        if (dt <= 150) {
+        if (dt <= 150.0) {
             constexpr float kAlpha = 0.35f;
             vel_.x += (velocity.x - vel_.x) * kAlpha;
             vel_.y += (velocity.y - vel_.y) * kAlpha;
@@ -290,7 +290,7 @@ bool TargetSelector::better(TargetMode mode, const TargetCandidate& a, const Tar
 
 TargetView TargetSelector::select(const EntitySnapshot& snap, const EntityReader& reader, const QAngle& view_angles,
                                   const std::array<float, 16>& view_matrix, int width, int height,
-                                  const TargetConfig& cfg, WeaponClass wc, uint64_t now_ms) {
+                                  const TargetConfig& cfg, WeaponClass wc, double now_ms) {
     TargetView out;
     const PawnEntity* local = snap.local();
     // So opera com lado definido: T (2) ou CT (3). Espectador/sem time nao mira.
@@ -327,7 +327,7 @@ TargetView TargetSelector::select(const EntitySnapshot& snap, const EntityReader
                 } else {
                     const bool grace_ok =
                         have_locked_visible_ && now_ms >= locked_last_visible_ms_ &&
-                        (now_ms - locked_last_visible_ms_) <= static_cast<uint64_t>(grace_ms);
+                        (now_ms - locked_last_visible_ms_) <= static_cast<double>(grace_ms);
                     if (grace_ok) {
                         grace_now = true;
                     } else {

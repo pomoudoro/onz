@@ -78,6 +78,32 @@ std::string json_escape(std::string_view s) {
     return out;
 }
 
+namespace {
+
+struct QpcClock {
+    LARGE_INTEGER freq{};
+    LARGE_INTEGER origin{};
+    double to_ms = 0.0;
+
+    QpcClock() {
+        QueryPerformanceFrequency(&freq);
+        QueryPerformanceCounter(&origin);
+        if (freq.QuadPart > 0) to_ms = 1000.0 / static_cast<double>(freq.QuadPart);
+    }
+    double now_ms() const noexcept {
+        LARGE_INTEGER counter{};
+        QueryPerformanceCounter(&counter);
+        return static_cast<double>(counter.QuadPart - origin.QuadPart) * to_ms;
+    }
+};
+
+}  // namespace
+
+double monotonic_ms() noexcept {
+    static const QpcClock clock;
+    return clock.now_ms();
+}
+
 std::filesystem::path exe_path() {
     std::wstring buf(MAX_PATH, L'\0');
     for (;;) {

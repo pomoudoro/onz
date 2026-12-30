@@ -45,8 +45,8 @@ logs no Explorer.
 | 04 Anexar | `attach` | Cria evento Win32 `Local\ONZ_Stop_<pid>_<nanos>`, lança `onz-core.exe --run --stop-event <nome>` e `onz-panel.exe`, com stdout/stderr nos logs. |
 | 04 Desanexar | `detach` | Sinaliza o evento; o core sai do loop, solta botões (`release_buttons` + `mouse.release_all()`) e grava stats; fallback `kill` após 2,5 s; `onz-panel` é encerrado. |
 | 05 Updater | `check_update` / `install_update` | Consulta o endpoint configurado do `tauri-plugin-updater`; baixa o instalador com verificação minisign e executa o Inno Setup em modo silencioso. |
-| Configuração | `get_config` / `save_config` | Lê `default.json` + `local.json` mesclados (sempre em v4, com `presets[]` embutidos) e grava o local de forma atômica com backup `local.json.bak`. |
-| Presets | `apply_preset` | Valida o nome (`[A-Za-z0-9_-]`), carrega `config/presets/<nome>.json`, valida contra o esquema v4 e grava em `config/local.json` (backup `.bak`). |
+| Configuração | `get_config` / `save_config` | Lê `default.json` + `local.json` mesclados (sempre em v5, com `presets[]` embutidos; `local.json` v4 tem o resíduo de override elevado para ≥2,5° em memória) e grava o local de forma atômica com backup `local.json.bak`. |
+| Presets | `apply_preset` | Valida o nome (`[A-Za-z0-9_-]`), carrega `config/presets/<nome>.json`, valida contra o esquema v5 e grava em `config/local.json` (backup `.bak`). |
 | Teclas & panic | `capture_next_key` / `cancel_key_capture` | Captura a próxima tecla/botão com o hub em foco: polling de `GetAsyncKeyState` a cada 6 ms no backend Rust, confere o PID de `GetForegroundWindow()` contra o processo do hub, devolve `CaptureResult { reason, key }` (`key`/`cancel`/`timeout`/`blur`/`reserved`), `Esc` ou o botão **Cancelar** cancela, modificadores (`shift/ctrl/alt`) são testados por último e clique esquerdo/direito retorna `reserved`. Usa `CAPTURE_GEN` para invalidar capturas antigas. |
 | Acesso rápido | `open_path` | Abre raiz, config, offsets ou logs no Explorer. |
 
@@ -62,7 +62,7 @@ O fechamento da janela esconde para o **tray** (menu: Abrir ONZ Hub, Jogar agora
 `parada ........ solicitada pelo hub; soltando botoes`, fecha o handle e grava a
 sessão. Sem o evento (ou se ele não existir) o comportamento antigo permanece.
 
-## Configuração v4, presets e UI
+## Configuração v5, presets e UI
 
 A UI tem três abas: **Início** (passos 01–05, status da sessão e atividade),
 **Configuração** (editor completo) e **Diagnóstico** (tiles de engajamentos,
@@ -80,7 +80,7 @@ prova, override humano, segurança, visibilidade, ossos + log).
   Transições de estado (CS2 abriu, anexou, update apareceu) descartam o
   expandir/recolher manual anterior e reabrem/fecham sozinhas. **Atividade**
   segue sempre visível na coluna esquerda.
-- **Editor v4:** cards Mira (enabled, tick, lead, FOV, osso, alvo, histerese,
+- **Editor v5:** cards Mira (enabled, tick, lead, FOV, osso, alvo, histerese,
   `visible_only`, `visibility_grace_ms`, `max_distance_m`, `bone_mix`,
   `bone_mix_distance_bias`, ignore_teammates), Humanizer (base + perfis por arma,
   `correction_tau_ms`, `duration_jitter_pct`, `arc_pct`, `lock_stop_only` e bloco
@@ -104,16 +104,20 @@ prova, override humano, segurança, visibilidade, ossos + log).
   e carregar preset abrem modal `#confirm-modal` quando há mudanças no formulário.
   O modal de fechamento (`#close-modal`) escolhe entre minimizar para a bandeja e
   sair do ONZ.
-- **Validação:** `validate_config` no backend espelha o core — `version: 4`,
+- **Validação:** `validate_config` no backend espelha o core — `version: 5`,
   ranges do plano (ex.: `aim.tick_hz` 10..500, `humanizer.correction_tau_ms`
-  1..200, `scope.toggle_cooldown_ms` 20..2000, `triggerbot.delay_ms` 0..1000,
-  `min_hitchance` 0..1) e `validate_key_bindings` com as mesmas regras de
+  1..200, `humanizer.override_residual_deg` 0,5..15, `scope.toggle_cooldown_ms`
+  20..2000, `triggerbot.delay_ms` 0..1000, `min_hitchance` 0..1) e
+  `validate_key_bindings` com as mesmas regras de
   `parse_key_name`/`parse_key_bindings` (rejeita `lbutton`/`rbutton`, exige modo
   `always` quando a tecla é `always`, panic sem `always`).
 - **Merge e migração:** `read_config_view` lê o JSON local e mescla sobre os
-  defaults v4; um `local.json` antigo (v1/v2/v3) continua abrindo e aparece como
-  `config v4 · local`. `config_summary_from_value` alimenta os chips da aba
-  Início (fov, rcs, scope, trigger, visível, mix de ossos, tick).
+  defaults v5; `migrate_merged_config` eleva `override_residual_deg` de um
+  `local.json` v4 (ou anterior) para pelo menos 2,5° (preserva valores maiores) e
+  o resultado aparece como `config v5 · local`. Um `local.json` antigo
+  (v1/v2/v3/v4) continua abrindo; o slider do editor vai de 0,5 a 15° (passo
+  0,5). `config_summary_from_value` alimenta os chips da aba Início (fov, rcs,
+  scope, trigger, visível, mix de ossos, tick).
 - **Presets:** o select da aba Configuração lista os 4 presets lidos de
   `config/presets/` (com label, descrição e config completa). **Carregar no
   formulário** preenche o editor sem gravar (o usuário revisa e salva);
@@ -281,7 +285,7 @@ cargo test --release --manifest-path hub\src-tauri\Cargo.toml verifies_manifest
 |---|---|
 | `onz-core --verify --soak 2` (repo, 0.2.0) | gate disco/runtime ok, 7/7 PASS, `SMOKE OK` |
 | `--stop-event` no `--dry-run` (evento nomeado sinalizado) | saiu em ~14 ms com release de botões |
-| `cargo test --release` no hub (com `ONZ_TEST_SIGNED_MANIFEST`) | **8/8 PASS**: manifesto válido/adulterado/chave errada, feed HTTP local baixa+valida sha256+grava, paths `..`/absolutos recusados, build 27459479 detectada, assinatura real conferida contra a pubkey embutida, validação do config v4 (aceita default, rejeita valores/bindings inválidos), presets v4 válidos + migração de `local.json` antigo, escrita atômica do local com backup `.bak` |
+| `cargo test --release` no hub (com `ONZ_TEST_SIGNED_MANIFEST`) | **8/8 PASS**: manifesto válido/adulterado/chave errada, feed HTTP local baixa+valida sha256+grava, paths `..`/absolutos recusados, build 27459479 detectada, assinatura real conferida contra a pubkey embutida, validação do config v5 (aceita default, rejeita residual 0,25/20 e valores/bindings inválidos), presets v5 válidos + migração v3/v4→v5 (0,25→2,5; 3,0 preservado), escrita atômica do local com backup `.bak` |
 | `tools/sign_offsets_feed.py` | pubkey `6d92ad40…`, build 27459479, 3 arquivos assinados |
 | `tools/package_release.ps1 -SignUpdate` | stage 14 arquivos/15,0 MB (inclui `config\presets\*.json`); `ONZ-Setup-0.2.0.exe` 5,3 MB; `.sig` + `latest.json` gerados; `signature` do `latest.json` == `.sig` |
 | Instalação silenciosa em dir temp (v4/presets) | exit 0; layout completo (`onz-hub.exe`, `bin/onz-core.exe`, `bin/onz-panel.exe`, `config/default.json`, `config/presets/{casual,pro,streamer,rage}.json`, `offsets/builds/27459479/*`, LICENSE, README, unins000) |
@@ -302,6 +306,10 @@ cargo test --release --manifest-path hub\src-tauri\Cargo.toml verifies_manifest
 | Instalação silenciosa em dir temp (pacote novo) | exit 0; 15 arquivos; presets presentes; `onz-hub.exe` instalado == stage (sha256); `onz-core 0.2.0`; `--verify --soak 1` 7/7 PASS `SMOKE OK`; desinstalação exit 0 removeu o diretório |
 | Instalação silenciosa sobre `%LOCALAPPDATA%\Programs\ONZ` | exit 0; `config\local.json` e `stats\last-session.json` preservados (sha256 idênticos); `config\presets\{casual,pro,streamer,rage}.json` presentes; `onz-hub.exe` instalado == stage (sha256); `local.json` v3 calibrado (`fov 8.0`) preservado |
 | Hub instalado (novo pacote) | abriu em `Início` com os cards v0.2 (01/02 recolhidos, 03 CS2 expandido, 04/05 recolhidos) — `docs/validation/hub-v0.2-installed.png` |
+| Reempacote v0.2 (config v5/suavidade, 30/12) | `ctest` 1/1 PASS (7 grupos, inclui migração v4→v5 e perfil em sino), `cargo test --release` **8/8 PASS** (v5), `node --check hub/ui/app.js` exit 0; stage 14 arquivos/15,1 MB; `ONZ-Setup-0.2.0.exe` 5.531.315 bytes (sha256 `D47E1009…`), `.sig` + `latest.json` com assinatura idêntica; hub do stage == release (sha256 `A3CAEB06…`) |
+| Instalação silenciosa em dir temp (v5) | exit 0; 15 arquivos; presets v5 (casual/pro/rage residual 2,5; streamer 3,0); `onz-hub.exe` == stage; `onz-core --verify --soak 1` 7/7 PASS `SMOKE OK`; `--dry-run --preset casual --duration 2` 250 ticks/0 falhas; desinstalação removeu o diretório |
+| Sobre-instalação em `%LOCALAPPDATA%\Programs\ONZ` (v5) | exit 0; `config\local.json` (v4, residual 0,25) e `stats\last-session.json` preservados (sha256 idênticos); `config/default.json` e presets atualizados para v5; hub instalado == stage |
+| Hub instalado v5 com `local.json` v4 real | abriu e migrou em memória: Configuração mostrou `Resíduo takeover 2.50°`, `Janela takeover 80 ms`, `Pausa takeover 300 ms` (origem `config/local.json`, estado `SALVO`) — `docs/validation/hub-v0.2-v5-{installed,config,diag}.png`; `onz-core --run --config` com o mesmo `local.json` logou `humanizer .... ... override=sim(acum 2.5deg/80ms pausa 300ms) graca=100ms` |
 
 ### Limites do que foi verificado
 

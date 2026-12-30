@@ -28,6 +28,10 @@ std::string json_escape(std::string_view s);
 std::filesystem::path exe_path();
 std::filesystem::path exe_dir();
 
+// Relogio monotonico de alta resolucao (QueryPerformanceCounter) em ms.
+// Evita a quantizacao de ~15.6 ms do GetTickCount64 no loop de mira.
+double monotonic_ms() noexcept;
+
 // Logging: one line to stdout (and stderr for errors), flushed.
 void log_line(std::string_view line);
 void log_info(std::string_view line);

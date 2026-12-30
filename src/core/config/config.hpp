@@ -79,7 +79,7 @@ struct StatsSettings {
 };
 
 struct Config {
-    int version = 4;
+    int version = 5;
     AimSettings aim;
     MouseSettings mouse;
     HumanizerConfig humanizer;

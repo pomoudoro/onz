@@ -93,7 +93,7 @@ bool parse_scope_mode(const std::string& s, ScopeMode& out) {
 
 Config make_default_config() {
     Config c;
-    c.version = 4;
+    c.version = 5;
     c.aim.enabled = true;
     c.aim.tick_hz = 125.0f;
     c.aim.lead_ms = 20.0f;
@@ -123,7 +123,7 @@ Config make_default_config() {
     c.humanizer.arc_pct = 10.0f;
     c.humanizer.lock_stop_only = true;
     c.humanizer.override_enabled = true;
-    c.humanizer.override_residual_deg = 0.25f;
+    c.humanizer.override_residual_deg = 2.5f;
     c.humanizer.override_window_ms = 80.0f;
     c.humanizer.override_pause_ms = 300.0f;
     c.humanizer.base = default_params();
@@ -431,6 +431,14 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
                 }
             }
         }
+        // Config v4 -> v5: override_residual_deg mudou de sentido. Em v4 era o
+        // residuo por tick (0.25deg ~ 16-31deg/s, disparava com micro-ajuste);
+        // em v5 e o deslocamento manual acumulado dentro de override_window_ms
+        // (2.5deg/80ms ~ 31deg/s sustentado). Migra preservando valores mais
+        // altos que o novo default e elevando os antigos para 2.5deg.
+        if (src_version < 5) {
+            c.humanizer.override_residual_deg = std::max(c.humanizer.override_residual_deg, 2.5f);
+        }
         // Config v2 -> v3: preserva mouse/calibracao, aim, humanizer v2 e stats;
         // secoes novas (rcs/scope/triggerbot) ausentes entram com defaults v3.
         if (j.contains("rcs") && j["rcs"].is_object()) {
@@ -499,7 +507,7 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
         c.humanizer.correction_tau_ms = clampf(c.humanizer.correction_tau_ms, 1.0f, 200.0f);
         c.humanizer.duration_jitter_pct = clampf(c.humanizer.duration_jitter_pct, 0.0f, 50.0f);
         c.humanizer.arc_pct = clampf(c.humanizer.arc_pct, 0.0f, 50.0f);
-        c.humanizer.override_residual_deg = clampf(c.humanizer.override_residual_deg, 0.05f, 5.0f);
+        c.humanizer.override_residual_deg = clampf(c.humanizer.override_residual_deg, 0.5f, 15.0f);
         c.humanizer.override_window_ms = clampf(c.humanizer.override_window_ms, 10.0f, 500.0f);
         c.humanizer.override_pause_ms = clampf(c.humanizer.override_pause_ms, 50.0f, 2000.0f);
         c.rcs.strength = clampf(c.rcs.strength, 0.0f, 2.0f);
@@ -529,7 +537,7 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
                 c.keys.panic = "end";
             }
         }
-        c.version = 4;
+        c.version = 5;
         out = std::move(c);
         return true;
     } catch (const std::exception& e) {

@@ -166,20 +166,37 @@ float Humanizer::next_normal(float mean, float stddev) {
 
 HumanParams Humanizer::active_params() const { return cfg_.params_for(weapon_); }
 
-float Humanizer::correction_alpha(uint64_t now_ms) const {
-    if (cfg_.correction_tau_ms <= 0.0f) {
-        return clampf(cfg_.correction_gain > 0.0f ? cfg_.correction_gain : 0.55f, 0.05f, 0.9f);
-    }
+float Humanizer::correction_alpha(double now_ms) const {
     float dt = 8.0f;
-    if (have_last_tick_ && now_ms >= last_tick_ms_) {
+    if (have_last_tick_) {
+        if (now_ms <= last_tick_ms_) return 0.0f;
         dt = static_cast<float>(now_ms - last_tick_ms_);
     }
-    dt = clampf(dt, 1.0f, 100.0f);
+    dt = clampf(dt, 0.25f, 50.0f);
+    if (cfg_.correction_tau_ms <= 0.0f) {
+        const float g = clampf(cfg_.correction_gain > 0.0f ? cfg_.correction_gain : 0.55f, 0.05f, 0.9f);
+        return clampf(g * (dt / 8.0f), 0.0f, 0.35f);
+    }
     const float tau = std::max(1.0f, cfg_.correction_tau_ms);
-    return clampf(1.0f - std::exp(-dt / tau), 0.02f, 0.95f);
+    return clampf(1.0f - std::exp(-dt / tau), 0.0f, 0.35f);
 }
 
-void Humanizer::begin_engagement(uint64_t now_ms, int target_id, const QAngle& desired_true, float fov_deg) {
+namespace {
+
+// Perfil de velocidade em sino (min-jerk suavizado) com aceleracao e
+// desaceleracao: s(0)=0, s(1)=1, s'(0)=s'(1)=0. O parametro ease das armas
+// (3.6..5.0) enviesa levemente o pico (maior = aceleracao um pouco mais
+// tardia, movimento mais deliberado).
+float bell_profile(float p, float ease) {
+    p = clampf(p, 0.0f, 1.0f);
+    const float gamma = clampf(1.0f + (ease - 4.0f) * 0.08f, 0.85f, 1.35f);
+    const float q = std::pow(p, gamma);
+    return q * q * q * (10.0f + q * (-15.0f + 6.0f * q));
+}
+
+}  // namespace
+
+void Humanizer::begin_engagement(double now_ms, int target_id, const QAngle& desired_true, float fov_deg) {
     params_ = active_params();
     target_id_ = target_id;
     current_ = EngagementRecord{};
@@ -226,18 +243,30 @@ void Humanizer::begin_engagement(uint64_t now_ms, int target_id, const QAngle& d
 
     (void)desired_true;
     start_angles_ = {};
+    move_origin_ = {};
+    commanded_ = {};
     goal_ = {};
-    endpoint_ = {};
+    prev_goal_ = {};
+    have_prev_goal_ = false;
     initial_err_yaw_ = 0.0f;
     initial_err_pitch_ = 0.0f;
     initial_error_deg_ = 0.0f;
     move_time_ms_ = 0.0f;
-    s_prev_ = 0.0f;
+    arc_vec_yaw_ = 0.0f;
+    arc_vec_pitch_ = 0.0f;
+    over_vec_yaw_ = 0.0f;
+    over_vec_pitch_ = 0.0f;
+    // Tremor suave de baixa frequencia (nao e ruido branco por tick): duas
+    // senoides independentes em yaw/pitch, moduladas para zerar nas pontas.
+    tremor_freq_yaw_ = next_range(4.5f, 8.5f);
+    tremor_freq_pitch_ = next_range(4.5f, 8.5f);
+    tremor_phase_yaw_ = next_range(0.0f, 2.0f * kPi);
+    tremor_phase_pitch_ = next_range(0.0f, 2.0f * kPi);
     phase_ = HumanPhase::Reacting;
     last_valid_ms_ = now_ms;
 }
 
-void Humanizer::finalize(uint64_t now_ms, bool aborted, AbortReason reason) {
+void Humanizer::finalize(double now_ms, bool aborted, AbortReason reason) {
     if (phase_ == HumanPhase::Idle) return;
     current_.end_ms = now_ms;
     current_.locked = (phase_ == HumanPhase::Locked);
@@ -255,14 +284,14 @@ void Humanizer::finalize(uint64_t now_ms, bool aborted, AbortReason reason) {
     current_ = EngagementRecord{};
 }
 
-void Humanizer::finish(uint64_t now_ms) {
+void Humanizer::finish(double now_ms) {
     if (phase_ != HumanPhase::Idle) {
         // Nao conta como abortado se ja estava travado; senao marca aborted.
         finalize(now_ms, !current_.settled, AbortReason::SessionEnd);
     }
 }
 
-bool Humanizer::abort(uint64_t now_ms, AbortReason reason) {
+bool Humanizer::abort(double now_ms, AbortReason reason) {
     if (phase_ == HumanPhase::Idle) return false;
     if (reason == AbortReason::Override) {
         current_.paused_by_override = true;
@@ -280,7 +309,7 @@ std::vector<EngagementRecord> Humanizer::take_finished() {
     return out;
 }
 
-HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle& current, const QAngle& desired_true,
+HumanStep Humanizer::tick(double now_ms, int target_entity_index, const QAngle& current, const QAngle& desired_true,
                           const QAngle& desired_aim, bool target_valid, float fov_deg) {
     HumanStep step;
     step.phase = phase_;
@@ -289,8 +318,8 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
     if (!target_valid) {
         if (phase_ == HumanPhase::Idle) return step;
         step.miss = current_.miss;
-        const float gone = static_cast<float>(now_ms - last_valid_ms_);
-        if (gone <= cfg_.lost_grace_ms) {
+        const double gone = now_ms - last_valid_ms_;
+        if (gone <= static_cast<double>(cfg_.lost_grace_ms)) {
             step.reacting = phase_ == HumanPhase::Reacting;
             step.locked = phase_ == HumanPhase::Locked;
             return step;
@@ -324,12 +353,12 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
 
     const float stop = std::max(0.03f, params_.stop_radius_deg);
 
-    // jitter_scale=1 no inicio do movimento (humano); 0 na correcao/lock
-    // para a mira convergir exatamente no ponto desejado (head do alvo).
-    auto goal_for = [&](float jitter_scale) {
+    // Ponto de mira real: alvo + vies de miss (sem jitter; o jitter inicial
+    // e um desvio suave que zera antes do fim do movimento).
+    auto goal_for = [&]() {
         QAngle g;
-        g.pitch = desired_aim.pitch + bias_pitch_ + jitter_pitch_ * jitter_scale;
-        g.yaw = normalize_yaw(desired_aim.yaw + bias_yaw_ + jitter_yaw_ * jitter_scale);
+        g.pitch = desired_aim.pitch + bias_pitch_;
+        g.yaw = normalize_yaw(desired_aim.yaw + bias_yaw_);
         g.roll = 0.0f;
         return g;
     };
@@ -346,46 +375,49 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
 
         case HumanPhase::Reacting: {
             step.reacting = true;
-            const float elapsed = static_cast<float>(now_ms - current_.start_ms);
+            const double elapsed_d = now_ms - current_.start_ms;
+            const float elapsed = static_cast<float>(std::max(0.0, elapsed_d));
             if (elapsed < reaction_due_ms_) break;
 
             current_.react_done_ms = now_ms;
             current_.reaction_ms = elapsed;
             start_angles_ = current;
-            goal_ = goal_for(1.0f);
+            move_origin_ = current;
+            commanded_ = current;
+            goal_ = goal_for();
             initial_err_yaw_ = angle_delta(goal_.yaw, start_angles_.yaw);
             initial_err_pitch_ = goal_.pitch - start_angles_.pitch;
             initial_error_deg_ = std::sqrt(initial_err_yaw_ * initial_err_yaw_ +
                                            initial_err_pitch_ * initial_err_pitch_);
             current_.initial_error_deg = initial_error_deg_;
-            current_.overshoot_deg = initial_error_deg_ * (std::max(0.0f, params_.overshoot_pct) / 100.0f);
-            const float over_mul = 1.0f + std::max(0.0f, params_.overshoot_pct) / 100.0f;
-            endpoint_.yaw = normalize_yaw(start_angles_.yaw + initial_err_yaw_ * over_mul);
-            endpoint_.pitch = clampf(start_angles_.pitch + initial_err_pitch_ * over_mul, -89.0f, 89.0f);
+            const float overshoot_pct = std::max(0.0f, params_.overshoot_pct);
+            current_.overshoot_deg = initial_error_deg_ * (overshoot_pct / 100.0f);
 
-            // Arco lateral: desloca o endpoint na perpendicular do erro inicial.
+            // Os desvios (arco lateral, overshoot e jitter inicial) entram
+            // como uma protuberancia suave multiplicada por sin(pi*p), que
+            // zera no inicio e no fim do movimento: sem cotovelo e sem
+            // puxada abrupta na fase de correcao.
+            arc_vec_yaw_ = 0.0f;
+            arc_vec_pitch_ = 0.0f;
             const float arc_pct = std::max(0.0f, cfg_.arc_pct);
             if (initial_error_deg_ > 1e-4f && arc_pct > 0.0f) {
                 const float arc_deg = initial_error_deg_ * (arc_pct / 100.0f) * next_range(-1.0f, 1.0f);
                 const float uy = initial_err_yaw_ / initial_error_deg_;
                 const float up = initial_err_pitch_ / initial_error_deg_;
-                endpoint_.yaw = normalize_yaw(endpoint_.yaw - up * arc_deg);
-                endpoint_.pitch = clampf(endpoint_.pitch + uy * arc_deg, -89.0f, 89.0f);
+                arc_vec_yaw_ = -up * arc_deg;
+                arc_vec_pitch_ = uy * arc_deg;
             }
+            over_vec_yaw_ = initial_err_yaw_ * (overshoot_pct / 100.0f);
+            over_vec_pitch_ = initial_err_pitch_ * (overshoot_pct / 100.0f);
 
-            // Trava direto so se ja esta dentro do stop tanto no ponto com
-            // jitter quanto no ponto real (sem jitter).
-            const QAngle true_goal = goal_for(0.0f);
-            const float true_err = std::sqrt(
-                std::pow(angle_delta(true_goal.yaw, current.yaw), 2.0f) +
-                std::pow(true_goal.pitch - current.pitch, 2.0f));
-            if (initial_error_deg_ <= stop && true_err <= stop) {
+            // Trava direto se ja esta dentro do stop.
+            if (initial_error_deg_ <= stop) {
                 phase_ = HumanPhase::Locked;
                 current_.settled = true;
                 current_.settle_ms = now_ms;
                 current_.acquire_ms = static_cast<float>(now_ms - current_.start_ms);
                 current_.final_error_deg = angle_error_deg(current, desired_true);
-                current_.final_goal_error_deg = true_err;
+                current_.final_goal_error_deg = initial_error_deg_;
                 current_.locked = true;
                 step.just_settled = true;
                 step.locked = true;
@@ -397,35 +429,54 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
             const float dur_jit = clampf(cfg_.duration_jitter_pct, 0.0f, 50.0f) / 100.0f;
             if (dur_jit > 0.0f) {
                 move_time_ms_ *= next_range(1.0f - dur_jit, 1.0f + dur_jit);
-                move_time_ms_ = clampf(move_time_ms_, 10.0f, 2000.0f);
             }
+            move_time_ms_ = clampf(move_time_ms_, 4.0f, 2000.0f);
             current_.move_time_planned_ms = move_time_ms_;
             current_.move_start_ms = now_ms;
-            s_prev_ = 0.0f;
+            prev_goal_ = goal_;
+            have_prev_goal_ = true;
             phase_ = HumanPhase::Moving;
             step.just_started_move = true;
             break;
         }
 
         case HumanPhase::Moving: {
-            const float elapsed = static_cast<float>(now_ms - current_.move_start_ms);
+            const double elapsed_d = std::max(0.0, now_ms - current_.move_start_ms);
+            const float elapsed = static_cast<float>(elapsed_d);
             const float p = clampf(elapsed / std::max(1.0f, move_time_ms_), 0.0f, 1.0f);
-            const float ease = std::max(0.1f, params_.ease);
-            const float s = 1.0f - std::pow(1.0f - p, ease);
-            const float denom = 1.0f - s_prev_;
-            float frac = denom > 1e-4f ? (s - s_prev_) / denom : 1.0f;
-            frac = clampf(frac, 0.0f, 1.0f);
-            s_prev_ = s;
+            const float s = bell_profile(p, params_.ease);
+            const float env = std::sin(kPi * p);  // 0 nas duas pontas
 
-            const float err_yaw = angle_delta(endpoint_.yaw, current.yaw);
-            const float err_pitch = endpoint_.pitch - current.pitch;
-            const float tremor_sigma = std::max(0.0f, params_.jitter_deg) * 0.04f;
-            float dy = err_yaw * frac;
-            float dp = err_pitch * frac;
-            if (tremor_sigma > 0.0f) {
-                dy += next_normal(0.0f, tremor_sigma);
-                dp += next_normal(0.0f, tremor_sigma);
+            goal_ = goal_for();
+            prev_goal_ = goal_;
+            have_prev_goal_ = true;
+            const float to_yaw = angle_delta(goal_.yaw, start_angles_.yaw);
+            const float to_pitch = goal_.pitch - start_angles_.pitch;
+
+            // Tremor senoidal suave, modulado pelo envelope (some nas pontas).
+            const float trem_amp = std::max(0.0f, params_.jitter_deg) * 0.04f;
+            float trem_yaw = 0.0f;
+            float trem_pitch = 0.0f;
+            if (trem_amp > 0.0f && env > 0.0f) {
+                const double ts = elapsed_d / 1000.0;
+                const double w_y = 2.0 * 3.14159265358979323846 * static_cast<double>(tremor_freq_yaw_);
+                const double w_p = 2.0 * 3.14159265358979323846 * static_cast<double>(tremor_freq_pitch_);
+                trem_yaw = trem_amp * env * static_cast<float>(std::sin(w_y * ts + tremor_phase_yaw_));
+                trem_pitch = trem_amp * env * static_cast<float>(std::sin(w_p * ts + tremor_phase_pitch_));
             }
+
+            const float bump_yaw = (arc_vec_yaw_ + over_vec_yaw_ + jitter_yaw_) * env + trem_yaw;
+            const float bump_pitch = (arc_vec_pitch_ + over_vec_pitch_ + jitter_pitch_) * env + trem_pitch;
+            const QAngle target_abs{
+                clampf(start_angles_.pitch + to_pitch * s + bump_pitch, -89.0f, 89.0f),
+                normalize_yaw(start_angles_.yaw + to_yaw * s + bump_yaw), 0.0f};
+
+            // Passo absoluto: diferenca entre a trajetoria e o que ja foi
+            // comandado (independe de atraso/arredondamento do jogo).
+            const float dy = angle_delta(target_abs.yaw, commanded_.yaw);
+            const float dp = target_abs.pitch - commanded_.pitch;
+            commanded_.yaw = normalize_yaw(commanded_.yaw + dy);
+            commanded_.pitch = clampf(commanded_.pitch + dp, -89.0f, 89.0f);
             if (std::fabs(dy) > 1e-4f || std::fabs(dp) > 1e-4f) {
                 step.move = true;
                 step.dyaw = dy;
@@ -442,7 +493,11 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
         }
 
         case HumanPhase::Correcting: {
-            goal_ = goal_for(0.0f);
+            goal_ = goal_for();
+            const float ff_yaw = have_prev_goal_ ? angle_delta(goal_.yaw, prev_goal_.yaw) : 0.0f;
+            const float ff_pitch = have_prev_goal_ ? (goal_.pitch - prev_goal_.pitch) : 0.0f;
+            prev_goal_ = goal_;
+            have_prev_goal_ = true;
             const float err_yaw = angle_delta(goal_.yaw, current.yaw);
             const float err_pitch = goal_.pitch - current.pitch;
             const float dist = std::sqrt(err_yaw * err_yaw + err_pitch * err_pitch);
@@ -464,18 +519,33 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
                 break;
             }
             const float alpha = correction_alpha(now_ms);
-            float dy = err_yaw * alpha;
-            float dp = err_pitch * alpha;
-            step.move = true;
-            step.dyaw = dy;
-            step.dpitch = dp;
-            current_.path_deg += std::sqrt(dy * dy + dp * dp);
+            // Feedforward do movimento do alvo + correcao proporcional do erro
+            // real: acompanha alvo em movimento sem atraso sistematico e sem
+            // puxada em V quando o alvo muda de direcao devagar.
+            const float ff_mag = std::sqrt(ff_yaw * ff_yaw + ff_pitch * ff_pitch);
+            const float ff_scale = ff_mag > 2.5f ? 2.5f / ff_mag : 1.0f;
+            const float dy = ff_yaw * ff_scale + err_yaw * alpha;
+            const float dp = ff_pitch * ff_scale + err_pitch * alpha;
+            if (std::fabs(dy) > 1e-5f || std::fabs(dp) > 1e-5f) {
+                step.move = true;
+                step.dyaw = dy;
+                step.dpitch = dp;
+                current_.path_deg += std::sqrt(dy * dy + dp * dp);
+            }
             current_.final_error_deg = angle_error_deg(current, desired_true);
             break;
         }
 
         case HumanPhase::Locked: {
-            goal_ = goal_for(0.0f);
+            goal_ = goal_for();
+            const float ff_yaw = have_prev_goal_ ? angle_delta(goal_.yaw, prev_goal_.yaw) : 0.0f;
+            const float ff_pitch = have_prev_goal_ ? (goal_.pitch - prev_goal_.pitch) : 0.0f;
+            prev_goal_ = goal_;
+            have_prev_goal_ = true;
+            const float ff_mag = std::sqrt(ff_yaw * ff_yaw + ff_pitch * ff_pitch);
+            const float ff_scale = ff_mag > 2.5f ? 2.5f / ff_mag : 1.0f;
+            const float f_yaw = ff_yaw * ff_scale;
+            const float f_pitch = ff_pitch * ff_scale;
             const float err_yaw = angle_delta(goal_.yaw, current.yaw);
             const float err_pitch = goal_.pitch - current.pitch;
             const float dist = std::sqrt(err_yaw * err_yaw + err_pitch * err_pitch);
@@ -487,26 +557,28 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
                 if (dist > stop) {
                     phase_ = HumanPhase::Correcting;
                     const float alpha = correction_alpha(now_ms);
-                    step.move = true;
-                    step.dyaw = err_yaw * alpha;
-                    step.dpitch = err_pitch * alpha;
-                    current_.path_deg += std::sqrt(step.dyaw * step.dyaw + step.dpitch * step.dpitch);
+                    const float dy = f_yaw + err_yaw * alpha;
+                    const float dp = f_pitch + err_pitch * alpha;
+                    if (std::fabs(dy) > 1e-5f || std::fabs(dp) > 1e-5f) {
+                        step.move = true;
+                        step.dyaw = dy;
+                        step.dpitch = dp;
+                        current_.path_deg += std::sqrt(dy * dy + dp * dp);
+                    }
                 }
             } else {
                 const float deadband = std::max(0.015f, stop * 0.45f);
-                if (dist > stop) {
-                    phase_ = HumanPhase::Correcting;
+                if (dist > deadband) {
+                    if (dist > stop) phase_ = HumanPhase::Correcting;
                     const float alpha = correction_alpha(now_ms);
-                    step.move = true;
-                    step.dyaw = err_yaw * alpha;
-                    step.dpitch = err_pitch * alpha;
-                    current_.path_deg += std::sqrt(step.dyaw * step.dyaw + step.dpitch * step.dpitch);
-                } else if (dist > deadband) {
-                    const float alpha = correction_alpha(now_ms);
-                    step.move = true;
-                    step.dyaw = err_yaw * alpha;
-                    step.dpitch = err_pitch * alpha;
-                    current_.path_deg += std::sqrt(step.dyaw * step.dyaw + step.dpitch * step.dpitch);
+                    const float dy = f_yaw + err_yaw * alpha;
+                    const float dp = f_pitch + err_pitch * alpha;
+                    if (std::fabs(dy) > 1e-5f || std::fabs(dp) > 1e-5f) {
+                        step.move = true;
+                        step.dyaw = dy;
+                        step.dpitch = dp;
+                        current_.path_deg += std::sqrt(dy * dy + dp * dp);
+                    }
                 }
             }
             break;
@@ -526,39 +598,54 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
 
 // ------------------------------------------------------ override detector ---
 
+namespace {
+
+double wrap_angle_delta(double target, double current) noexcept {
+    double d = std::fmod(target - current + 180.0, 360.0);
+    if (d < 0.0) d += 360.0;
+    return d - 180.0;
+}
+
+}  // namespace
+
 void HumanOverrideDetector::configure(const HumanizerConfig& cfg) noexcept {
     enabled_ = cfg.override_enabled;
-    residual_deg_ = clampf(cfg.override_residual_deg, 0.05f, 5.0f);
+    residual_deg_ = clampf(cfg.override_residual_deg, 0.5f, 15.0f);
     window_ms_ = clampf(cfg.override_window_ms, 10.0f, 500.0f);
     pause_ms_ = clampf(cfg.override_pause_ms, 50.0f, 2000.0f);
     have_ = false;
-    until_ms_ = 0;
-    last_ms_ = 0;
+    until_ms_ = 0.0;
+    last_ms_ = 0.0;
     pending_count_ = 0;
+    history_count_ = 0;
 }
 
 void HumanOverrideDetector::reset() noexcept {
     have_ = false;
     ref_ = {};
-    last_ms_ = 0;
+    last_ms_ = 0.0;
     pending_count_ = 0;
+    history_count_ = 0;
 }
 
-bool HumanOverrideDetector::update(uint64_t now_ms, const QAngle& view_angles, float sent_yaw_deg,
+bool HumanOverrideDetector::update(double now_ms, const QAngle& view_angles, float sent_yaw_deg,
                                    float sent_pitch_deg, bool assist_active) noexcept {
     if (!enabled_) {
         have_ = false;
         pending_count_ = 0;
+        history_count_ = 0;
         return false;
     }
     if (active(now_ms)) {
         have_ = false;
         pending_count_ = 0;
+        history_count_ = 0;
         return false;
     }
     if (!assist_active) {
         have_ = false;
         pending_count_ = 0;
+        history_count_ = 0;
         return false;
     }
     if (!have_) {
@@ -566,22 +653,24 @@ bool HumanOverrideDetector::update(uint64_t now_ms, const QAngle& view_angles, f
         last_ms_ = now_ms;
         have_ = true;
         pending_count_ = 0;
+        history_count_ = 0;
         return false;
     }
 
-    const uint64_t dt = now_ms >= last_ms_ ? now_ms - last_ms_ : 0;
-    if (dt > static_cast<uint64_t>(window_ms_)) {
+    const double dt = now_ms - last_ms_;
+    const double gap_limit = std::max(static_cast<double>(window_ms_) * 2.0, 200.0);
+    if (!(dt >= 0.0) || dt > gap_limit) {
         // Buraco grande (perda de frame/foco): re-sincroniza sem disparar.
         ref_ = view_angles;
         last_ms_ = now_ms;
         pending_count_ = 0;
+        history_count_ = 0;
         return false;
     }
 
     // Registra o que NOS enviamos desde o ultimo tick. O jogo pode aplicar o
     // movimento com atraso (1+ frames/ticks), entao a referencia esperada e o
-    // minimo entre ref + prefixos dos envios pendentes. Qualquer sobra alem
-    // do limiar e movimento humano (takeover).
+    // minimo entre ref + prefixos dos envios pendentes.
     const float sent_abs = std::fabs(sent_yaw_deg) + std::fabs(sent_pitch_deg);
     if (sent_abs > 1e-6f) {
         if (pending_count_ < kMaxPending) {
@@ -589,7 +678,7 @@ bool HumanOverrideDetector::update(uint64_t now_ms, const QAngle& view_angles, f
             pending_pitch_[pending_count_] = sent_pitch_deg;
             ++pending_count_;
         } else {
-            // Fila cheia: descarta o mais antigo e re-sincroniza a referencia.
+            // Fila cheia: descarta o mais antigo.
             for (int i = 1; i < kMaxPending; ++i) {
                 pending_yaw_[i - 1] = pending_yaw_[i];
                 pending_pitch_[i - 1] = pending_pitch_[i];
@@ -599,32 +688,35 @@ bool HumanOverrideDetector::update(uint64_t now_ms, const QAngle& view_angles, f
         }
     }
 
-    float residual = angular_distance_deg(view_angles, ref_);
+    // Residuo assinado deste tick: sobra entre o angulo observado e o prefixo
+    // de envios que melhor explica ele.
+    float best_mag = 0.0f;
+    float best_dyaw = 0.0f;
+    float best_dpitch = 0.0f;
     int applied = 0;
     {
         QAngle expected = ref_;
+        auto consider = [&](int prefix) {
+            const double dyw = wrap_angle_delta(static_cast<double>(view_angles.yaw),
+                                                static_cast<double>(expected.yaw));
+            const double dpt = static_cast<double>(view_angles.pitch) - static_cast<double>(expected.pitch);
+            const float mag = static_cast<float>(std::sqrt(dyw * dyw + dpt * dpt));
+            if (prefix == 0 || mag < best_mag) {
+                best_mag = mag;
+                best_dyaw = static_cast<float>(dyw);
+                best_dpitch = static_cast<float>(dpt);
+                applied = prefix;
+            }
+        };
+        consider(0);
         for (int i = 0; i < pending_count_; ++i) {
             expected.yaw = normalize_yaw(expected.yaw + pending_yaw_[i]);
             expected.pitch = clampf(expected.pitch + pending_pitch_[i], -89.0f, 89.0f);
-            const float d = angular_distance_deg(view_angles, expected);
-            if (d < residual) {
-                residual = d;
-                applied = i + 1;
-            }
+            consider(i + 1);
         }
     }
 
-    if (residual > residual_deg_) {
-        until_ms_ = now_ms + static_cast<uint64_t>(pause_ms_);
-        ++pauses_;
-        ref_ = view_angles;
-        pending_count_ = 0;
-        last_ms_ = now_ms;
-        return true;
-    }
-
-    // Consome os envios que o jogo ja aplicou e re-sincroniza a referencia
-    // (mata erro de calibracao/quantizacao). Os restantes seguem pendentes.
+    // Consome os envios que o jogo ja aplicou. Os restantes seguem pendentes.
     if (applied > 0) {
         for (int i = applied; i < pending_count_; ++i) {
             pending_yaw_[i - applied] = pending_yaw_[i];
@@ -632,8 +724,48 @@ bool HumanOverrideDetector::update(uint64_t now_ms, const QAngle& view_angles, f
         }
         pending_count_ -= applied;
     }
+
+    // Acumula o residuo vetorialmente dentro da janela deslizante. Um
+    // micro-ajuste (ou ruido de arredondamento) de 1 tick nao dispara nada;
+    // so um deslocamento manual acumulado acima do limiar configura takeover.
+    while (history_count_ > 0 && (now_ms - hist_time_[0]) > static_cast<double>(window_ms_)) {
+        for (int i = 1; i < history_count_; ++i) {
+            hist_time_[i - 1] = hist_time_[i];
+            hist_yaw_[i - 1] = hist_yaw_[i];
+            hist_pitch_[i - 1] = hist_pitch_[i];
+        }
+        --history_count_;
+    }
+    if (history_count_ >= kMaxHistory) {
+        for (int i = 1; i < history_count_; ++i) {
+            hist_time_[i - 1] = hist_time_[i];
+            hist_yaw_[i - 1] = hist_yaw_[i];
+            hist_pitch_[i - 1] = hist_pitch_[i];
+        }
+        --history_count_;
+    }
+    hist_time_[history_count_] = now_ms;
+    hist_yaw_[history_count_] = best_dyaw;
+    hist_pitch_[history_count_] = best_dpitch;
+    ++history_count_;
+
+    double sum_yaw = 0.0;
+    double sum_pitch = 0.0;
+    for (int i = 0; i < history_count_; ++i) {
+        sum_yaw += static_cast<double>(hist_yaw_[i]);
+        sum_pitch += static_cast<double>(hist_pitch_[i]);
+    }
+    const double accum_mag = std::sqrt(sum_yaw * sum_yaw + sum_pitch * sum_pitch);
+
     ref_ = view_angles;
     last_ms_ = now_ms;
+    if (accum_mag > static_cast<double>(residual_deg_)) {
+        until_ms_ = now_ms + static_cast<double>(pause_ms_);
+        ++pauses_;
+        pending_count_ = 0;
+        history_count_ = 0;
+        return true;
+    }
     return false;
 }
 

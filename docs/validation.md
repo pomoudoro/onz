@@ -403,3 +403,143 @@ pelo backend Rust.
 - **S2.4 do plano (hardening/auditoria estilo-VAC)** não foi executado neste lote.
 - **Updater/tray:** mesmos limites da S2.3 (repositório privado sem release
   pública; clique no tray não automatizado).
+
+---
+
+# Refinamentos de suavidade da mira / config v5 (30/12/2026)
+
+Lote motivado pelo pedido "a correção/puxada da mira não está tão suave e
+humana". Diagnóstico feito em código + log real do hub (`%LOCALAPPDATA%\onz\logs\
+core.out.log`, sessão Deagle com 71 engajamentos, 71 overrides, 14 `solta`, 37
+`move`, 23 `travado`; 30 overrides após `engaja` sem `move` ainda) + probes
+determinísticos. Detalhes de mudança em
+[checklist-melhorias.md](checklist-melhorias.md).
+
+## Causas medidas
+
+1. **Timestamps quantizados:** `GetTickCount64` neste PC avança em 15–16 ms
+   mesmo com `timeBeginPeriod(1)` (probe: 8,3 M amostras em 400 ms, 26 mudanças,
+   dist 15 ms:10 / 16 ms:16; QPC máx. 1,697 ms). Loop a 125 Hz → 124 iterações, 62
+   timestamps repetidos; 160 Hz → 96; 250 Hz → 186. Todo deadline do loop e
+   timestamp de `Humanizer`, detector, lead, scope, triggerbot, RCS e seleção de
+   alvo derivava de `now` (uint64) quantizado. Efeito no probe baseline: `quant`
+   a 5° tinha `max_step=2,042°` (pico 255°/s, 0% no 1º passo, `dir=180°` entre
+   passos, `accel=31901°/s²`).
+2. **Perfil ease-out puro:** `s = 1-(1-p)^ease` colocava a velocidade máxima no
+   primeiro tick (17–39% do erro) e deixava cauda longa — robótico.
+3. **Ruído por tick e endpoint congelado:** tremor gaussiano `jitter*0,04` somava
+   em todo tick `Moving` (inclusive `frac=0`), o `jitter` inicial sorteado
+   entrava em `goal_for(1)` e sumia em `goal_for(0)` na fase `Correcting`, e
+   arco/overshoot deslocavam um `endpoint` congelado no fim de `Reacting`;
+   `Correcting` puxava de volta em linha reta (V) e ignorava o alvo em movimento
+   durante todo `Moving`.
+4. **Falso-positivo de override por design:** o detector antigo comparava o
+   resíduo por tick (limiar 0,25° ≈ 16–31°/s) contra a referência do tick
+   anterior; micro-ajuste manual de ~0,26° (6 counts) ou movimento manual durante
+   `Reacting` (150–300 ms sem envio) disparava takeover → pausa de 300 ms,
+   release de botões e re-engajamento com nova reação. No log real: aquisição
+   mediana 406 ms (média 436, máx. 797) e razão passos/erro inicial mediana 1,18
+   (máx. 3,43).
+
+## Correções aplicadas
+
+- **Relógio:** `monotonic_ms()` em `src/core/common.{hpp,cpp}` (QPC); loop,
+  deadlines/sleep, humanizer, detector, lead, RCS/scope/triggerbot, calibração
+  (`aim.cpp`) e overlay (`panel/main.cpp:423`) usam `double` em ms. O sleep do
+  loop dorme `remain` em µs e faz yield até `monotonic_ms() >= next_tick`.
+- **Humanizer (`human.cpp`):** perfil em sino min-jerk `q^3(10+q(-15+6q))` com
+  `q=p^gamma` (`gamma = clamp(1+(ease-4)*0,08, 0,85..1,35)`); arco/overshoot/
+  jitter inicial como desvios multiplicados por `sin(pi*p)` (zero nas pontas);
+  tremor senoidal 4,5–8,5 Hz com fase aleatória e envelope; passo absoluto
+  integrado sobre `commanded_` (independe de atraso/arredondamento); `goal_`
+  recalculado a cada tick; `Correcting`/`Locked` usam `alpha = 1-exp(-dt/tau)`
+  com `dt` real (clamp 0,25–50 ms, alpha máx. 0,35) + feedforward do
+  deslocamento do alvo entre ticks (clamp 2,5°).
+- **Override detector:** janela deslizante real de `override_window_ms` com
+  soma vetorial do resíduo assinado (após casar prefixos de envios pendentes);
+  limiar padrão `override_residual_deg=2.5` (range 0,5–15), `window=80 ms`,
+  `pause=300 ms`; `main.cpp` fecha o gate do detector durante `Reacting`.
+- **Config v5:** `version=5`, defaults atualizados; migração v4→v5 eleva
+  `override_residual_deg` para ≥2,5° (preserva maiores); v1–v4 preservam
+  `mouse`/calibração; presets `casual`/`pro`/`rage` 2,5°, `streamer` 3,0°; hub
+  valida v5/range 0,5–15, migra `local.json` antigo em memória e tem slider
+  0,5–15° (passo 0,5).
+
+## Probe determinístico do Humanizer (Deagle, 125 Hz, jitter de timing 0,35 ms, mouse arredondado em counts)
+
+Baseline = código anterior (`HEAD c4c772f`); novo = v5. `quant` simula o
+timestamp quantizado antigo; `qpc` é o cenário real após a correção.
+
+| Erro | Cenário | Passo máx. (°) | Pico (°/s) | 1º passo (% do erro) | Path | Overshoot (°) | Settle (ms) | Aquisição (ms) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 1° | antigo quant | 0,665 | 83 | 0,0% | 1,29x | 0,100 | 112 | 352 |
+| 1° | **novo qpc** | **0,220** | **28** | **6,1%** | **1,07x** | **0,018** | **80** | **304** |
+| 1° | antigo qpc | 0,389 | 49 | 38,9% | 1,23x | 0,100 | 111 | 336 |
+| 3° | antigo quant | 1,491 | 186 | 0,0% | 1,17x | 0,135 | 176 | 416 |
+| 3° | **novo qpc** | **0,495** | **62** | **2,0%** | **1,03x** | **0,025** | **104** | **328** |
+| 3° | antigo qpc | 0,829 | 104 | 27,6% | 1,14x | 0,107 | 160 | 384 |
+| 5° | antigo quant | 2,042 | 255 | 0,0% | 1,15x | 0,143 | 208 | 448 |
+| 5° | **novo qpc** | **0,605** | **76** | **1,2%** | **1,01x** | **0,005** | **136** | **360** |
+| 5° | antigo qpc | 1,133 | 142 | 22,7% | 1,14x | 0,170 | 216 | 440 |
+| 8° | antigo quant | 2,567 | 321 | 0,0% | 1,15x | 0,195 | 272 | 512 |
+| 8° | **novo qpc** | **0,770** | **96** | **0,5%** | **1,02x** | **0,030** | **176** | **400** |
+| 8° | antigo qpc | 1,379 | 172 | 17,2% | 1,13x | 0,195 | 272 | 496 |
+
+Outras métricas do probe (novo): `quant` 5° max_step 1,183°/pico 148°/s/primeiro
+passo 3,0%/settle 128/aquisição 368; `quant` 8° 1,458°/182°/s/1,5%/176/416;
+`dir` (maior mudança de direção entre passos consecutivos) caiu de 180° para
+11–90° (qpc 5°: 63°; quant 5°: 15°); `accel` máx. 5° qpc 3543 → 2614°/s² (quant
+31901 → 7317). Traços de passos a 5° qpc:
+
+- antigo: `1.133 0.909 0.692 0.662 0.498 0.359 0.276 ...` (pico no 1º passo)
+- novo: `0.061 0.087 0.194 0.331 0.441 0.523 0.605 0.578 0.605 0.551 0.468 0.303 0.227 0.061 0.028 0.000`
+  (acelera até o meio, desacelera até zero)
+
+Casos especiais: alvo a 40°/s com 5° iniciais — antigo nunca travava (473
+passos, path 32,88x, maxerr 13,974°); novo trava em 247 ms após o início do
+movimento (aquisição 472 ms, 43 passos, passo máx. 1,650°, path 5,75x — o path
+inclui o deslocamento do próprio alvo, ~19° em 472 ms). Drift humano de -8°/s por
+200 ms — path 1,38x → 1,31x, aquisição 480 → 496 ms, sem overshoot.
+
+## Probe determinístico do `HumanOverrideDetector` v5
+
+| Cenário | Resultado |
+|---|---|
+| Movimento próprio do assist com latência 0, 1, 2 ticks; latência 1 + jitter de timing; 250 Hz latência 1 | 0 disparos em todos |
+| Micro-ajustes: spike único de 0,4° + 0,2°/tick por 1 s (25°/s contínuo) | 0 disparos |
+| Takeover sustentado 10°/s e 20°/s | nunca dispara |
+| Takeover 30°/s | dispara em 88 ms (2,64° acumulados) |
+| Takeover 40°/s | dispara em 64 ms (2,56°) |
+| Takeover 60°/s | dispara em 48 ms (2,88°) |
+| Takeover 120°/s | dispara em 24 ms (2,88°) |
+| Takeover somado ao envio próprio (0,3°/tick) com latência 1 tick | detectado no tick 15 |
+| Ciclo pausa 300 ms → resync → resíduo pequeno | ok, 1 pausa; sem vazamento entre engajamentos |
+
+## Verificações executadas
+
+| Checagem | Resultado |
+|---|---|
+| Build C++ limpo (`cmake --build --preset x64-release --clean-first`) | 0 warnings, 0 erros |
+| `ctest --test-dir build\x64-release --output-on-failure` | 1/1 passed — 7 grupos PASS: `keys`, `config` (v5 + migração v3→v5/v4→v5 0,25→2,5 e 3,0 preservado + presets v5), `humanizer` (inclui perfil em sino: 1º passo < 5% do erro, pico > 2x o 1º passo e depois do início; alvo 40°/s trava com erro ≤0,2°), `override` (micro-ajustes 0,2°/tick não disparam, acumulado > 2,5° em 80 ms dispara, pausa 300 ms expira, envio pendente não dispara, resíduo não vaza), `bones`, `target`, `scope` |
+| `cargo test --release` (hub, com `ONZ_TEST_SIGNED_MANIFEST`) | 8/8 passed — validação v5 rejeita residual 0,25 e 20; migração v3→v5 e v4→v5 (0,25→2,5; 3,0 preservado); presets v5 |
+| `node --check hub\ui\app.js` | exit 0 |
+| Dry-run CLI (repo) com `local.json` v4 real do He | migrou em memória; `--run --config` logou `humanizer .... tau=35ms duracao_jitter=12% arco=10% lock_stop_only=sim override=sim(acum 2.5deg/80ms pausa 300ms) graca=100ms`; dry-run 125 ticks/0 falhas |
+| `tools/package_release.ps1 -SignUpdate` | build C++ + hub OK; stage 14 arquivos/15,11 MB; `ONZ-Setup-0.2.0.exe` 5.531.315 bytes (5,3 MB, sha256 `D47E100944DF00D47F2115DF286CC24DB7B1AF1B49F986F3379AD2BE2667F728`); `.sig` + `latest.json` com assinatura idêntica (`platforms.windows-x86_64.signature == .sig`); hub do stage == `target\release\onz-hub.exe` (sha256 `A3CAEB061A396278B70B7AD5F4E16A26538AD4AC3B96AB44AD6EE31367BFF071`); stage default/presets v5 (casual/pro/rage 2,5; streamer 3,0) |
+| Instalação silenciosa em dir temp | exit 0; 15 arquivos; 4 presets v5; `onz-hub.exe` == stage; `onz-core --version` 0.2.0; `--verify --soak 1` 7/7 PASS `SMOKE OK`; `--dry-run --preset casual --duration 2` 250 ticks/0 falhas/0 sends; desinstalação removeu o diretório |
+| Sobre-instalação em `%LOCALAPPDATA%\Programs\ONZ` | exit 0; `config\local.json` (v4, residual 0,25 em disco) e `stats\last-session.json` preservados (sha256 idênticos); `config/default.json` e presets atualizados para v5; hub instalado == stage |
+| Hub instalado v5 + `local.json` v4 real | abriu; Configuração exibiu `Resíduo takeover 2.50°` / `Janela takeover 80 ms` / `Pausa takeover 300 ms` (origem `config/local.json`, estado `SALVO`) — `docs/validation/hub-v0.2-v5-{installed,config,diag}.png` |
+
+## Limites
+
+- **Sem sessão ao vivo com input físico:** a suavidade foi medida por simulação
+  determinística do `Humanizer` real (perfil Deagle, counts/grau calibrados,
+  arredondamento de mouse, jitter de timing, latência de 0–3 ticks) e o detector
+  por probe próprio; não houve partida com cliques/hotkeys físicos nesta rodada.
+  A validação ao vivo com input real continua a evidência S2.3/offline.
+- **Probe de alvo em movimento:** `over`/`maxerr` do probe foram definidos para
+  alvo parado; para alvo a 40°/s valem settle/aquisição/path e o teste C++ de
+  erro ≤0,2° após travar.
+- **Persistência do v5:** a config v4 instalada foi migrada em memória pelo core
+  e pelo hub; o arquivo em disco só é regravado quando o He clicar **Salvar** no
+  hub (ou aplicar um preset). Presets e `default.json` instalados já são v5.
+- **S2.4 / updater / tray / FACEIT/GC:** mesmos limites dos lotes anteriores.

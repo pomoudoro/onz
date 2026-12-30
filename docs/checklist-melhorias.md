@@ -1,4 +1,4 @@
-# Checklist de melhorias — refinamentos v0.2 (config v4)
+# Checklist de melhorias — refinamentos v0.2 (config v4/v5)
 
 Data: 30/12/2026 · alvo: CS2 build `27459479` (Patch 1.42.0.2, `dwBuildNumber=14202`)
 Base: revisão de humanizer/legit do plano v1.3 + pedido de presets por público.
@@ -200,3 +200,49 @@ Fora do lote: hardening/auditoria estilo-VAC (S2.4 do plano) e pesquisa S3.
 - **Updater ponta a ponta / tray:** mesmos limites de [hub.md](hub.md) (repo
   privado sem release pública).
 - **FACEIT/GC:** fora do B1 usermode; o plano de pesquisa 2PC/HID é separado.
+
+---
+
+# Lote v5 — suavidade da mira / override humano por janela (30/12/2026)
+
+Pedido: "a correção/puxada da mira não está tão suave e humana". Diagnóstico
+completo e evidências antes/depois em [validation.md](validation.md).
+
+| # | Item | Estado | Onde | Verificação |
+|---|---|---|---|---|
+| 1 | Relógio monotônico QPC no loop e em todo timestamp (double ms) | feito | `src/core/common.{hpp,cpp}`, `src/core/main.cpp`, `human/`, `assist/`, `target/`, `aim/aim.cpp`, `panel/main.cpp` | probe de granularidade (GetTickCount64 15–16 ms vs QPC <1,7 ms); loop 125 Hz sem timestamps repetidos; `ctest` |
+| 2 | Perfil de movimento em sino (min-jerk com aceleração/desaceleração) | feito | `src/core/human/human.cpp` (`bell_profile`) | probe 1/3/5/8°: 1º passo 0,5–6% do erro, pico no meio; teste C++ `humanizer` |
+| 3 | Arco/overshoot/jitter inicial como desvios com envelope `sin(pi*p)` | feito | `src/core/human/human.cpp` (`Moving`) | probe: overshoot 0,170°→0,005° (5° qpc), path 1,14x→1,01x |
+| 4 | Tremor senoidal 4,5–8,5 Hz modulado (substitui ruído gaussiano por tick) | feito | `src/core/human/human.cpp` | passos consecutivos suaves no traço do probe |
+| 5 | Objetivo dinâmico + passo absoluto integrado em `commanded_` | feito | `src/core/human/human.cpp` (`Moving`) | alvo 40°/s: antes nunca travava; agora trava (247 ms) |
+| 6 | `Correcting`/`Locked` com `alpha` pelo `dt` real + feedforward do alvo | feito | `src/core/human/human.cpp` | `correction_alpha` clamp 0,25–50 ms/0,35; alvo 40°/s erro ≤0,2° no teste |
+| 7 | Override detector por janela deslizante acumulada + gate fora de `Reacting` | feito | `src/core/human/human.{hpp,cpp}`, `src/core/main.cpp` | probe do detector: 0 disparos com movimento próprio (0–2 ticks latência/jitter/250 Hz) e micro-ajustes; takeover 40°/s em 64 ms; teste C++ `override` |
+| 8 | Config v5 + migração v4→v5 + presets + hub | feito | `src/core/config/config.{hpp,cpp}`, `config/default.json`, `config/presets/*.json`, `hub/src-tauri/src/lib.rs`, `hub/ui/index.html` | `ctest` `config` (v3/v4→v5, presets v5); `cargo test --release` 8/8; migração real em memória validada no core e no hub instalado |
+| 9 | Documentação + pacote assinado + QA de instalação | feito | `README.md`, `docs/validation.md`, `docs/hub.md`, `docs/checklist-melhorias.md`, `dist/ONZ-Setup-0.2.0.exe` | hashes e capturas em [validation.md](validation.md); sobre-instalação preservou `config\local.json` e `stats\last-session.json` |
+
+## Notas do lote v5
+
+- **Causas (medidas):** `GetTickCount64` quantizado em 15–16 ms (62 de 124
+  timestamps repetidos a 125 Hz); ease-out puro com pico no 1º tick; jitter
+  gaussiano por tick inclusive em ticks repetidos; `endpoint` congelado em
+  `Moving` com correção em V; detector de override comparando resíduo por tick
+  (0,25° ≈ 16–31°/s) — micro-ajuste manual de ~0,26° disparava takeover. Log
+  real: 71 engajamentos / 71 overrides; aquisição mediana 406 ms.
+- **Semântica nova do override:** `override_residual_deg` (default 2,5°, range
+  0,5–15°) é o deslocamento manual **acumulado vetorialmente** dentro de
+  `override_window_ms` (80 ms). Taxas sustentadas ≥ ~30°/s disparam em poucos
+  ticks; 10–20°/s e micro-ajustes não. Takeover pausa por `override_pause_ms`
+  (300 ms) e limpa o histórico; resíduo não vaza para o próximo engajamento.
+- **Migração v4→v5:** eleva `override_residual_deg` para pelo menos 2,5°
+  (preserva valores maiores); `local.json` v1/v2/v3 herdam os defaults v5. O hub
+  mescla e migra em memória; o arquivo em disco só é regravado ao salvar/aplicar
+  preset. `config/local.json` do repo (ignorado pelo git) foi atualizado para v5.
+- **Timestamps double:** `Humanizer::tick|finish|abort|finalize|begin_engagement|
+  correction_alpha`, `HumanOverrideDetector::update|active|until_ms`,
+  `RcsController`, `ScopeController`, `Triggerbot`, `TargetLead`,
+  `TargetSelector` passam a usar `double now_ms`.
+- **Probe:** `%TEMP%\opencode\onz_human_probe_baseline.cpp` (antigo) vs
+  `onz_human_probe_new.cpp` (novo, inclui lat1/lat2/lat3) e
+  `onz_override_probe.cpp`; saídas `onz_baseline_out.txt` / `onz_new_out.txt`.
+- **Limites:** sem sessão ao vivo com input físico; `onz-panel` segue overlay ESP
+  GDI+; S2.4/updater/tray/FACEIT-GC inalterados.

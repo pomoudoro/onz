@@ -21,11 +21,11 @@ QAngle read_angles_or_zero(const IMemoryReader& reader, const Offsets& offsets, 
 bool wait_angles_stable(const IMemoryReader& reader, const Offsets& offsets, uintptr_t client_base, DWORD pid,
                         QAngle& out, int timeout_ms = 350) {
     if (!is_pid_foreground(pid)) return false;
-    const ULONGLONG start = GetTickCount64();
+    const double start = monotonic_ms();
     QAngle prev{};
     if (!read_view_angles(reader, offsets, client_base, prev)) return false;
     int stable = 0;
-    while (GetTickCount64() - start < static_cast<ULONGLONG>(timeout_ms)) {
+    while (monotonic_ms() - start < static_cast<double>(timeout_ms)) {
         if (!is_pid_foreground(pid)) return false;
         std::this_thread::sleep_for(std::chrono::milliseconds(3));
         QAngle cur{};

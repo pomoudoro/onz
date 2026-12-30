@@ -1,5 +1,5 @@
-// Testes do core ONZ (v4): keybinds/panic, humanizer/override, BoneMixer,
-// visibilidade com graca, lead real, config v4/migracao/presets, scope manual.
+// Testes do core ONZ (v5): keybinds/panic, humanizer/override, BoneMixer,
+// visibilidade com graca, lead real, config v5/migracao/presets, scope manual.
 #include "core/aim/aim.hpp"
 #include "core/assist/assist.hpp"
 #include "core/config/config.hpp"
@@ -156,7 +156,8 @@ void test_keys() {
 
 void test_config(const std::filesystem::path& src) {
     Config d = make_default_config();
-    check(d.version == 4, "default v4");
+    check(d.version == 5, "default v5");
+    check(approx(d.humanizer.override_residual_deg, 2.5f), "default override residual acumulado 2.5");
     check(d.aim.target.visible_only && d.aim.target.bone_mix_enabled, "default visivel/mix");
     check(d.humanizer.override_enabled && d.humanizer.lock_stop_only, "default override/lock_stop_only");
     check(d.scope.respect_manual && d.scope.manual_override_ms == 1500.0f, "default scope manual");
@@ -171,8 +172,10 @@ void test_config(const std::filesystem::path& src) {
     check(save_config(cfg_path, d, err), "save_config roundtrip: " + err);
     Config r;
     check(load_config(cfg_path, r, err), "load_config roundtrip: " + err);
-    check(r.version == 4 && approx(r.aim.target.visibility_grace_ms, 100.0f) && approx(r.humanizer.correction_tau_ms, 35.0f),
-          "roundtrip campos v4");
+    check(r.version == 5 && approx(r.aim.target.visibility_grace_ms, 100.0f) &&
+              approx(r.humanizer.correction_tau_ms, 35.0f) &&
+              approx(r.humanizer.override_residual_deg, 2.5f),
+          "roundtrip campos v5");
     check(r.keys.aim == "xbutton2" && r.keys.panic == "end", "roundtrip keys");
     check(r.scope.respect_manual && r.triggerbot.defer_when_user_firing, "roundtrip flags");
 
@@ -185,12 +188,32 @@ void test_config(const std::filesystem::path& src) {
     }
     Config v3;
     check(load_config(v3_path, v3, err), "load_config v3: " + err);
-    check(v3.version == 4, "migracao v3->v4 versao");
+    check(v3.version == 5, "migracao v3->v5 versao");
     check(approx(v3.aim.target.fov_deg, 6.5f) && v3.aim.target.bone == kBoneNeck, "migracao preserva aim");
     check(v3.triggerbot.enabled && approx(v3.triggerbot.delay_ms, 40.0f), "migracao preserva triggerbot");
     check(v3.scope.mode == ScopeMode::Scope && v3.scope.zoom == 2, "migracao preserva scope");
     check(v3.keys.aim == "xbutton2" && v3.keys.triggerbot == "xbutton1", "migracao adiciona keys default");
     check(v3.aim.target.visible_only && v3.humanizer.lock_stop_only, "migracao adiciona campos v4 default");
+    check(approx(v3.humanizer.override_residual_deg, 2.5f), "migracao v3 garante override residual v5");
+
+    // Migracao v4 -> v5: residual antigo por tick (0.25) vira acumulado 2.5;
+    // valor antigo mais alto (3.0) e preservado.
+    const auto v4_path = tmp / "v4.json";
+    {
+        std::ofstream out(v4_path, std::ios::binary | std::ios::trunc);
+        out << R"({"version":4,"humanizer":{"override_residual_deg":0.25,"override_window_ms":80,"override_pause_ms":300}})";
+    }
+    Config v4;
+    check(load_config(v4_path, v4, err), "load_config v4: " + err);
+    check(v4.version == 5 && approx(v4.humanizer.override_residual_deg, 2.5f),
+          "migracao v4->v5 eleva residual 0.25 para 2.5");
+    {
+        std::ofstream out(v4_path, std::ios::binary | std::ios::trunc);
+        out << R"({"version":4,"humanizer":{"override_residual_deg":3.0}})";
+    }
+    Config v4hi;
+    check(load_config(v4_path, v4hi, err), "load_config v4 hi: " + err);
+    check(approx(v4hi.humanizer.override_residual_deg, 3.0f), "migracao v4->v5 preserva residual maior");
 
     // Keys invalidas no config: volta aos defaults em vez de quebrar.
     const auto bad_path = tmp / "badkeys.json";
@@ -202,7 +225,7 @@ void test_config(const std::filesystem::path& src) {
     check(load_config(bad_path, bad, err), "load_config keys invalidas ainda carrega");
     check(bad.keys.aim == "xbutton2", "keys invalidas voltam ao default");
 
-    // Presets versionados: todos carregam como v4 com os gates esperados.
+    // Presets versionados: todos carregam como v5 com os gates esperados.
     for (const char* name : {"casual", "pro", "streamer", "rage"}) {
         const auto p = resolve_preset_path(src, src, name);
         check(!p.empty(), std::string("preset existe: ") + name);
@@ -211,14 +234,15 @@ void test_config(const std::filesystem::path& src) {
         const bool ok = !p.empty() && load_config(p, pc, perr);
         check(ok, std::string("preset carrega: ") + name + " " + perr);
         if (!ok) continue;
-        check(pc.version == 4, std::string("preset v4: ") + name);
+        check(pc.version == 5, std::string("preset v5: ") + name);
         if (std::string(name) == "casual") {
             check(!pc.triggerbot.enabled && pc.aim.target.visible_only, "casual seguro");
         } else if (std::string(name) == "pro") {
             check(pc.triggerbot.enabled && pc.aim.target.visible_only && pc.triggerbot.defer_when_user_firing,
                   "pro triggerbot ligado e seguro");
         } else if (std::string(name) == "streamer") {
-            check(!pc.triggerbot.enabled && pc.humanizer.duration_jitter_pct > d.humanizer.duration_jitter_pct,
+            check(!pc.triggerbot.enabled && pc.humanizer.duration_jitter_pct > d.humanizer.duration_jitter_pct &&
+                      pc.humanizer.override_residual_deg > d.humanizer.override_residual_deg,
                   "streamer mais natural e triggerbot off");
         } else if (std::string(name) == "rage") {
             check(pc.keys.aim == "always" && pc.keys.triggerbot == "always", "rage keys always");
@@ -244,17 +268,35 @@ void test_humanizer() {
     h.set_bone(kBoneHead);
     QAngle cur{};
     const QAngle desired{0.0f, 5.0f, 0.0f};
-    HumanStep step = h.tick(1000, 2, cur, desired, desired, true, 5.0f);
+    HumanStep step = h.tick(1000.0, 2, cur, desired, desired, true, 5.0f);
     check(step.just_acquired && step.reacting, "humanizer engaja");
     bool settled = false;
-    uint64_t t = 1000;
+    double t = 1000.0;
+    double first_move_step = -1.0;
+    double max_move_step = 0.0;
+    int move_idx = 0;
+    int first_move_idx = -1;
+    int peak_idx = -1;
     for (int i = 0; i < 400 && !settled; ++i) {
-        t += 4;
+        t += 4.0;
         if (step.move) {
             cur.yaw = normalize_yaw(cur.yaw + step.dyaw);
             cur.pitch = clampf(cur.pitch + step.dpitch, -89.0f, 89.0f);
         }
         step = h.tick(t, 2, cur, desired, desired, true, 5.0f);
+        if (step.move && step.phase == HumanPhase::Moving) {
+            const double mag = std::sqrt(static_cast<double>(step.dyaw) * step.dyaw +
+                                         static_cast<double>(step.dpitch) * step.dpitch);
+            if (first_move_step < 0.0) {
+                first_move_step = mag;
+                first_move_idx = move_idx;
+            }
+            if (mag > max_move_step) {
+                max_move_step = mag;
+                peak_idx = move_idx;
+            }
+            ++move_idx;
+        }
         if (step.just_settled) settled = true;
     }
     check(settled, "humanizer converge e trava");
@@ -262,6 +304,11 @@ void test_humanizer() {
     check(rec.reaction_ms >= 150.0f && rec.reaction_ms <= 305.0f, "reacao dentro de [min,max]");
     check(rec.settled && rec.final_error_deg <= 0.35f, "erro final dentro do stop");
     check(std::fabs(angle_delta(cur.yaw, desired.yaw)) <= 0.11f, "yaw dentro do stop 0.10deg");
+    // Perfil em sino: aceleracao suave (primeiro passo pequeno), pico no
+    // meio do movimento e desaceleracao ate o alvo (sem soco inicial).
+    check(first_move_step >= 0.0 && first_move_step < 0.05 * 5.0, "primeiro passo pequeno (aceleracao)");
+    check(max_move_step > 0.05 && max_move_step > first_move_step * 2.0, "perfil em sino acelera ate o pico");
+    check(first_move_idx >= 0 && peak_idx > first_move_idx + 1, "pico de velocidade depois do inicio");
     // Locked stop-only: dentro do stop nao envia nada.
     step = h.tick(t + 8, 2, cur, desired, desired, true, 5.0f);
     check(!step.move && step.locked, "Locked stop-only sem micro-tracking");
@@ -281,12 +328,35 @@ void test_humanizer() {
     Humanizer h2(cfg, 99);
     h2.set_weapon(WeaponClass::AWP);
     (void)h2.tick(2000, 3, cur, desired, desired, true, 5.0f);
-    check(h2.abort(2080, AbortReason::KeyRelease), "abort key release");
+    check(h2.abort(2080.0, AbortReason::KeyRelease), "abort key release");
     fin = h2.take_finished();
     check(fin.size() == 1 && fin[0].aborted &&
               fin[0].abort_reason == static_cast<uint8_t>(AbortReason::KeyRelease),
           "abort_reason key_release");
-    check(!h2.abort(2100, AbortReason::KeyRelease), "abort sem engajamento retorna false");
+    check(!h2.abort(2100.0, AbortReason::KeyRelease), "abort sem engajamento retorna false");
+
+    // Alvo em movimento 40 deg/s: o feedforward acompanha sem congelar o
+    // endpoint e o humanizer trava dentro do stop.
+    Humanizer hm(cfg, 77);
+    hm.set_weapon(WeaponClass::Deagle);
+    QAngle mcur{};
+    double tm = 5000.0;
+    const double t0 = tm;
+    QAngle mtarget{0.0f, 5.0f, 0.0f};
+    HumanStep ms = hm.tick(tm, 9, mcur, mtarget, mtarget, true, 20.0f);
+    bool msettled = false;
+    for (int i = 0; i < 250 && !msettled; ++i) {
+        tm += 8.0;
+        if (ms.move) {
+            mcur.yaw = normalize_yaw(mcur.yaw + ms.dyaw);
+            mcur.pitch = clampf(mcur.pitch + ms.dpitch, -89.0f, 89.0f);
+        }
+        mtarget.yaw = normalize_yaw(5.0f + 40.0f * static_cast<float>((tm - t0) / 1000.0));
+        ms = hm.tick(tm, 9, mcur, mtarget, mtarget, true, 99.0f);
+        if (ms.just_settled) msettled = true;
+    }
+    check(msettled, "alvo em movimento 40deg/s: trava acompanhando");
+    check(angle_error_deg(mcur, mtarget) <= 0.2f, "erro pequeno no alvo em movimento");
 }
 
 void test_override_detector() {
@@ -294,24 +364,37 @@ void test_override_detector() {
     HumanOverrideDetector det;
     det.configure(d.humanizer);
     QAngle view{};
-    check(!det.update(1000, view, 0.0f, 0.0f, true), "detector inicializa sem disparar");
+    check(!det.update(1000.0, view, 0.0f, 0.0f, true), "detector inicializa sem disparar");
     // Enviamos 0.5 grau de yaw; o jogo ainda nao aplicou neste tick.
-    check(!det.update(1016, view, 0.5f, 0.0f, true), "envio pendente nao dispara");
+    check(!det.update(1016.0, view, 0.5f, 0.0f, true), "envio pendente nao dispara");
     // Jogo aplicou nossos 0.5 grau: bate com a fila pendente, sem falso positivo.
     view.yaw = 0.5f;
-    check(!det.update(1032, view, 0.0f, 0.0f, true), "movimento proprio nao dispara override");
-    // Movimento humano de 3 graus sem envio nosso: dispara takeover.
-    view.yaw = 3.5f;
-    check(det.update(1048, view, 0.0f, 0.0f, true), "takeover humano detectado");
-    check(det.active(1048) && det.pauses() == 1, "pausa ativa e contada");
-    check(!det.update(1064, view, 0.0f, 0.0f, true), "durante pausa nao dispara de novo");
-    check(det.active(1300), "pausa ainda ativa em 252ms");
-    check(!det.active(1400), "pausa expira em 300ms");
-    check(!det.update(1400, view, 0.0f, 0.0f, true), "resync apos pausa nao dispara");
-    // Sem assistencia ativa (tecla solta) zera a referencia.
-    view.yaw = 30.0f;
-    check(!det.update(1416, view, 0.0f, 0.0f, false), "assist off reseta");
-    check(!det.update(1432, view, 0.0f, 0.0f, true), "re-sync apos assist off");
+    check(!det.update(1032.0, view, 0.0f, 0.0f, true), "movimento proprio nao dispara override");
+    // Micro-ajustes manuais de 0.2 grau por tick (2.5 graus/s) nao disparam.
+    view.yaw = 0.7f;
+    check(!det.update(1040.0, view, 0.0f, 0.0f, true), "micro-ajuste 1 nao dispara");
+    view.yaw = 0.9f;
+    check(!det.update(1056.0, view, 0.0f, 0.0f, true), "micro-ajuste 2 nao dispara");
+    view.yaw = 1.1f;
+    check(!det.update(1072.0, view, 0.0f, 0.0f, true), "micro-ajuste 3 nao dispara");
+    // Depois de passar a janela sem movimento, o acumulado zera.
+    check(!det.update(1160.0, view, 0.0f, 0.0f, true), "acumulado expira com a janela");
+    // Movimento humano sustentado: 0.4 + 3.0 graus dentro da janela > 2.5.
+    view.yaw = 1.5f;
+    check(!det.update(1176.0, view, 0.0f, 0.0f, true), "inicio do takeover ainda abaixo do limiar");
+    view.yaw = 4.5f;
+    check(det.update(1192.0, view, 0.0f, 0.0f, true), "takeover humano acumulado detectado");
+    check(det.active(1192.0) && det.pauses() == 1, "pausa ativa e contada");
+    check(!det.update(1208.0, view, 0.0f, 0.0f, true), "durante pausa nao dispara de novo");
+    check(det.active(1491.0), "pausa ainda ativa em 299ms");
+    check(!det.active(1492.0), "pausa expira em 300ms");
+    check(!det.update(1492.0, view, 0.0f, 0.0f, true), "resync apos pausa nao dispara");
+    // Movimento durante a reacao (assist_active=false) nao acumula nem dispara.
+    view.yaw = 12.0f;
+    check(!det.update(1508.0, view, 0.0f, 0.0f, false), "movimento na reacao (assist off) nao dispara");
+    check(!det.update(1524.0, view, 0.0f, 0.0f, true), "re-sync apos assist off");
+    view.yaw = 12.4f;
+    check(!det.update(1540.0, view, 0.0f, 0.0f, true), "residuo anterior nao vaza para o novo engajamento");
 }
 
 // -------------------------------------------------------- bones / mixer ----
@@ -489,7 +572,7 @@ void test_target_selector(const std::filesystem::path& src) {
     check(v2.valid && v2.target.bone == picked, "osso fixo durante o engajamento");
     TargetSelector selector2(99);
     bool saw_other = false;
-    for (uint64_t t = 1000; t < 4000 && !saw_other; t += 16) {
+    for (double t = 1000.0; t < 4000.0 && !saw_other; t += 16.0) {
         selector2.reset();
         TargetView x = selector2.select(snap, entities, look, matrix, 1920, 1080, cfg, WeaponClass::AK, t);
         if (x.valid && x.target.bone != picked) saw_other = true;

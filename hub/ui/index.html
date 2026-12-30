@@ -266,7 +266,7 @@
               </label>
               <label class="field">
                 <span>Resíduo takeover</span>
-                <input type="range" min="0.05" max="5" step="0.05" data-cfg="humanizer.override_residual_deg">
+                <input type="range" min="0.5" max="15" step="0.5" data-cfg="humanizer.override_residual_deg">
                 <output data-out="humanizer.override_residual_deg">—</output>
               </label>
               <label class="field">
@@ -280,7 +280,7 @@
                 <output data-out="humanizer.override_pause_ms">—</output>
               </label>
               <label class="checkline"><input type="checkbox" data-cfg="humanizer.lock_stop_only"> travado = só parar (sem micro-tracking)</label>
-              <p class="mini-note">Tau menor = correção mais seca; jitter/arco só valem para o movimento inicial. Takeover pausa a assistência quando o mouse humano domina.</p>
+              <p class="mini-note">Tau menor = correção mais seca; jitter/arco só valem para o movimento inicial. Takeover pausa a assistência quando o deslocamento manual acumulado na janela passa do resíduo (micro-ajustes não disparam).</p>
             </div>
           </section>
 

@@ -118,14 +118,14 @@ bool read_view_angles(const IMemoryReader& reader, const Offsets& offsets, uintp
 class TargetLead {
 public:
     Vec3 predict_point(int entity_index, const Vec3& aim_point, const Vec3& velocity, bool has_velocity,
-                       uint64_t now_ms, float lead_ms);
+                       double now_ms, float lead_ms);
     void reset() noexcept;
 
 private:
     int entity_index_ = -1;
     bool have_ = false;
     Vec3 vel_{};
-    uint64_t last_ms_ = 0;
+    double last_ms_ = 0.0;
 };
 
 // Selecao de alvo com histerese por entidade, gate de visibilidade com
@@ -138,14 +138,14 @@ public:
     void set_seed(uint64_t seed) noexcept;
     TargetView select(const EntitySnapshot& snap, const EntityReader& reader, const QAngle& view_angles,
                       const std::array<float, 16>& view_matrix, int width, int height, const TargetConfig& cfg,
-                      WeaponClass wc, uint64_t now_ms);
+                      WeaponClass wc, double now_ms);
 
     void reset() noexcept {
         locked_entity_index_ = -1;
         locked_pawn_ = 0;
         have_locked_bone_ = false;
         locked_bone_ = kBoneHead;
-        locked_last_visible_ms_ = 0;
+        locked_last_visible_ms_ = 0.0;
         have_locked_visible_ = false;
     }
     bool has_lock() const noexcept { return locked_entity_index_ >= 0; }
@@ -163,7 +163,7 @@ private:
     int locked_bone_ = kBoneHead;
     bool have_locked_bone_ = false;
     int last_bone_ = -1;
-    uint64_t locked_last_visible_ms_ = 0;
+    double locked_last_visible_ms_ = 0.0;
     bool have_locked_visible_ = false;
     std::mt19937_64 rng_;
 };

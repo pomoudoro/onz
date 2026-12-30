@@ -420,7 +420,7 @@ int cmd_panel(const PanelArgs& args) {
             TargetView target_view;
             if (local && local->alive) {
                 target_view = selector.select(snap, entities, view_angles, matrix, width, height, tcfg, wc,
-                                              static_cast<uint64_t>(GetTickCount64()));
+                                              monotonic_ms());
             } else {
                 selector.reset();
             }

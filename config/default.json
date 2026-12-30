@@ -1,5 +1,5 @@
 {
-  "version": 4,
+  "version": 5,
   "aim": {
     "enabled": true,
     "tick_hz": 125.0,
@@ -137,7 +137,7 @@
     "arc_pct": 10.0,
     "lock_stop_only": true,
     "override_enabled": true,
-    "override_residual_deg": 0.25,
+    "override_residual_deg": 2.5,
     "override_window_ms": 80.0,
     "override_pause_ms": 300.0
   },

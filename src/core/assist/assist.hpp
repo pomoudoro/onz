@@ -25,7 +25,7 @@ struct RcsStep {
 
 class RcsController {
 public:
-    RcsStep update(uint64_t now_ms, WeaponClass wc, int shots_fired, const std::optional<QAngle>& punch,
+    RcsStep update(double now_ms, WeaponClass wc, int shots_fired, const std::optional<QAngle>& punch,
                    bool armed, const RcsSettings& cfg);
     void reset() noexcept;
     bool active() const noexcept { return active_; }
@@ -35,7 +35,7 @@ private:
     WeaponClass prev_wc_ = WeaponClass::Other;
     QAngle prev_punch_{};
     bool active_ = false;
-    uint64_t last_shot_ms_ = 0;
+    double last_shot_ms_ = 0.0;
 };
 
 // Scope mode (AWP/SSG): Auto cicla o botao direito ate o zoom alvo enquanto ha
@@ -59,9 +59,9 @@ public:
     // sem ela o autoscope nao inicia clique. Em Auto, mudancas de zoom que nao
     // vieram do nosso clique sao tratadas como escolha manual do usuario e
     // respeitadas por manual_override_ms (respect_manual).
-    ScopeStep tick(uint64_t now_ms, WeaponClass wc, const WeaponState& ws, bool has_target,
+    ScopeStep tick(double now_ms, WeaponClass wc, const WeaponState& ws, bool has_target,
                    const ScopeSettings& cfg, IMouseSink& mouse, bool focused, bool assist_armed = true);
-    void cancel(IMouseSink& mouse, uint64_t now_ms);
+    void cancel(IMouseSink& mouse, double now_ms);
     void reset() noexcept;
     bool right_down() const noexcept { return down_; }
     uint64_t manual_events() const noexcept { return manual_events_; }
@@ -70,14 +70,14 @@ private:
     bool down_ = false;
     bool pending_ = false;  // clique enviado sem efeito confirmado no zoom
     int click_from_zoom_ = -1;
-    uint64_t down_at_ms_ = 0;
-    uint64_t last_click_ms_ = 0;
-    uint64_t last_target_ms_ = 0;
+    double down_at_ms_ = 0.0;
+    double last_click_ms_ = 0.0;
+    double last_target_ms_ = 0.0;
     int desired_zoom_ = 0;
     bool ever_target_ = false;
     int last_zoom_ = -1;
     bool have_zoom_ = false;
-    uint64_t manual_until_ms_ = 0;
+    double manual_until_ms_ = 0.0;
     uint64_t manual_events_ = 0;
 };
 
@@ -94,7 +94,7 @@ struct TriggerContext {
     bool focused = true;
     bool gate_open = true;      // tecla do triggerbot aberta (hold/toggle/always) e sem panic/override
     bool user_firing = false;   // botao esquerdo fisico pressionado (nao injeta clique por cima)
-    uint64_t now_ms = 0;
+    double now_ms = 0.0;
 };
 
 struct TriggerStep {
@@ -123,9 +123,9 @@ public:
 
 private:
     bool holding_ = false;
-    uint64_t press_ms_ = 0;
-    uint64_t cooldown_until_ms_ = 0;
-    uint64_t pending_since_ms_ = 0;
+    double press_ms_ = 0.0;
+    double cooldown_until_ms_ = 0.0;
+    double pending_since_ms_ = 0.0;
     int pending_entity_ = -1;
 };
 
