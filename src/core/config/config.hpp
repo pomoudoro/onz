@@ -4,6 +4,8 @@
 #include "core/human/human.hpp"
 #include "core/target/target.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <array>
 #include <filesystem>
 #include <string>
@@ -104,6 +106,12 @@ std::filesystem::path resolve_preset_path(const std::filesystem::path& exe_dir, 
                                           const std::string& name);
 bool load_config(const std::filesystem::path& path, Config& out, std::string& err);
 bool save_config(const std::filesystem::path& path, const Config& cfg, std::string& err);
+
+// JSON canonico do config (mesmo schema de save_config) e parser com as
+// mesmas regras/migracoes/clamps de load_config. Usado pelo IPC do painel
+// (core dono do config) e pelos testes de roundtrip.
+nlohmann::json config_to_json(const Config& cfg);
+bool config_from_json(const nlohmann::json& j, Config& out, std::string& err);
 
 std::filesystem::path resolve_stats_dir(const std::filesystem::path& config_path, const std::filesystem::path& cwd,
                                         const Config& cfg);

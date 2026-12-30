@@ -90,6 +90,49 @@ json engagement_to_json(const EngagementRecord& r) {
     return j;
 }
 
+json counters_to_json(const SessionCounters& c) {
+    return {{"ticks", c.ticks},
+            {"target_ticks", c.target_ticks},
+            {"target_switches", c.target_switches},
+            {"sends", c.sends},
+            {"send_failures", c.send_failures},
+            {"inputs_suppressed", c.inputs_suppressed},
+            {"weapon_ticks",
+             {{"ak", c.weapon_ticks[0]},
+              {"m4", c.weapon_ticks[1]},
+              {"awp", c.weapon_ticks[2]},
+              {"ssg", c.weapon_ticks[3]},
+              {"pistol", c.weapon_ticks[4]},
+              {"deagle", c.weapon_ticks[5]},
+              {"other", c.weapon_ticks[6]}}},
+            {"bone_ticks", {{"head", c.bone_ticks[0]}, {"neck", c.bone_ticks[1]}, {"chest", c.bone_ticks[2]}}},
+            {"safety",
+             {{"key_release_aborts", c.key_release_aborts},
+              {"focus_aborts", c.focus_aborts},
+              {"panic_events", c.panic_events},
+              {"override_pauses", c.override_pauses},
+              {"visibility_denials", c.visibility_denials},
+              {"visibility_grace_ticks", c.visibility_grace_ticks},
+              {"visibility_drops", c.visibility_drops}}},
+            {"rcs", {{"ticks", c.rcs_ticks}, {"events", c.rcs_events}, {"sends", c.rcs_sends}, {"deg", c.rcs_deg_sum}}},
+            {"scope",
+             {{"ticks", c.scope_ticks},
+              {"clicks", c.scope_clicks},
+              {"releases", c.scope_releases},
+              {"manual_overrides", c.scope_manual_overrides}}},
+            {"triggerbot",
+             {{"ticks", c.trigger_ticks},
+              {"on_target_ticks", c.trigger_on_target_ticks},
+              {"fires", c.trigger_fires},
+              {"releases", c.trigger_releases},
+              {"denied_distance", c.trigger_denied_distance},
+              {"denied_hitchance", c.trigger_denied_hitchance},
+              {"denied_scope", c.trigger_denied_scope},
+              {"denied_cooldown", c.trigger_denied_cooldown},
+              {"denied_weapon", c.trigger_denied_weapon},
+              {"denied_user", c.trigger_denied_user}}}};
+}
+
 json session_to_json(const SessionReport& report) {
     json j;
     j["schema"] = 3;
@@ -109,29 +152,7 @@ json session_to_json(const SessionReport& report) {
                   {"counts_per_degree_y", report.counts_per_degree_y}};
 
     const auto& c = report.counters;
-    j["counters"] = {{"ticks", c.ticks},
-                     {"target_ticks", c.target_ticks},
-                     {"target_switches", c.target_switches},
-                     {"sends", c.sends},
-                     {"send_failures", c.send_failures},
-                     {"inputs_suppressed", c.inputs_suppressed},
-                     {"weapon_ticks",
-                      {{"ak", c.weapon_ticks[0]},
-                       {"m4", c.weapon_ticks[1]},
-                       {"awp", c.weapon_ticks[2]},
-                       {"ssg", c.weapon_ticks[3]},
-                       {"pistol", c.weapon_ticks[4]},
-                       {"deagle", c.weapon_ticks[5]},
-                       {"other", c.weapon_ticks[6]}}},
-                     {"bone_ticks", {{"head", c.bone_ticks[0]}, {"neck", c.bone_ticks[1]}, {"chest", c.bone_ticks[2]}}},
-                     {"safety",
-                      {{"key_release_aborts", c.key_release_aborts},
-                       {"focus_aborts", c.focus_aborts},
-                       {"panic_events", c.panic_events},
-                       {"override_pauses", c.override_pauses},
-                       {"visibility_denials", c.visibility_denials},
-                       {"visibility_grace_ticks", c.visibility_grace_ticks},
-                       {"visibility_drops", c.visibility_drops}}}};
+    j["counters"] = counters_to_json(c);
     j["gates"] = {{"keys",
                    {{"aim", report.key_aim},
                     {"aim_mode", report.key_aim_mode},

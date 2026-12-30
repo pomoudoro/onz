@@ -625,3 +625,94 @@ paralelo à segunda auditoria: 5 000 ticks, 0 falhas de leitura, 0 sends,
 - **Sem input físico:** continua pendente a validação ao vivo com mouse/teclado
   físicos (item seguinte da fila S2); esta rodada usou `--dry-run` e overlay
   temporário com CS2 em partida e sem cliques.
+
+---
+
+# Painel Dear ImGui/D3D11 + IPC — S2.1 (30/12/2026)
+
+`onz-panel` reescrito como overlay **Dear ImGui v1.93.1 + Direct3D 11** (janela
+layered topmost click-through, `UpdateLayeredWindow` com alpha por pixel) com 6
+abas (AIM/VISUAL/WORLD/CONFIG/AC/INFO), editor de config/presets/hotkeys via
+named pipe (core dono do config), HUD com stats da sessão, ESP e toggle
+on-air/stream-proof por F8. Arquitetura, abas, protocolo IPC e comandos em
+[docs/panel.md](panel.md). CS2 em partida durante a validação: pid `17320`,
+`signOnState=6`, build `27459479`, `dwBuildNumber=14202`.
+
+## Implementação
+
+- **Overlay/ImGui:** `src/panel/overlay.{hpp,cpp}` (D3D11 + ImGui Win32/DX11,
+  fonte Segoe UI 17 px com fallback, `WDA_EXCLUDEFROMCAPTURE` em runtime) e
+  `src/panel/main.cpp` (args/help, DPI per-monitor v2, attach read-only com
+  retry 2 s, loop, IPC, HUD/menu/ESP, deadline/fps, fallback offline lendo
+  `stats/last-session.json`). `request_focus()` usa `AttachThreadInput` com a
+  thread em foco para ativar o overlay sobre o CS2 sem depender do foreground
+  lock; `show(true)` reafirma `HWND_TOPMOST` com `SWP_NOACTIVATE` a cada frame
+  visível.
+- **Menu:** `src/panel/menu.cpp` (tema ONZ, abas AIM/VISUAL/WORLD),
+  `menu_config.cpp` (CONFIG: Aplicar/Descartar com validação
+  `parse_key_bindings` + `config_from_json`, presets, reset defaults v5,
+  hotkeys, mouse/sensibilidade, Panic/Rearmar/Parar core),
+  `menu_info.cpp` (AC/INFO) e `esp.{hpp,cpp}` (FOV/crosshair/ESP caixas/HP/
+  esqueleto/snaplines/labels/alvo + HUD/toasts).
+- **IPC:** `src/core/ipc/ipc.{hpp,cpp}` (`CoreIpcServer`/`IpcClient`, uma linha
+  JSON por request/resposta, timeout, reconexão), `src/panel/panel_ipc.{hpp,cpp}`
+  (thread própria: poll de `status` 200 ms, fila de requests, reconexão ~1 s) e
+  `src/core/main.cpp` (`handle_ipc`, `publish_ipc_status`, hot-swap no loop,
+  `--pipe`). `config_to_json`/`config_from_json` exportados em
+  `src/core/config/config.{hpp,cpp}`.
+- **Testes:** `tests/core_tests.cpp` ganhou roundtrip JSON v5 (weapons, keys,
+  clamps, parcial, rejeita não-objeto, keybinds inválidas) e o grupo `ipc`
+  (ping/erro/reconexão/pipe inexistente/stop em pipe
+  `\\.\pipe\onz-core-test-<pid>`); `CMakeLists.txt` inclui ImGui, IPC, ESP e
+  `menu_*`; `third_party/imgui/imgui.cpp` com URL do FAQ neutralizada (patch
+  local) e `third_party/imconfig.h`.
+
+## Verificações executadas
+
+| Checagem | Resultado |
+|---|---|
+| Build C++ (`cmake --build --preset x64-release`) | exit 0, sem warnings nos arquivos novos; `onz-core.exe` 835 072 B (sha256 `A90D85BE…`), `onz-panel.exe` 1 285 120 B (sha256 `1DE905FE…`) |
+| `ctest --test-dir build\x64-release --output-on-failure` | 1/1 PASS (`onz_core_tests`) |
+| `build\x64-release\bin\onz_tests.exe` | `ONZ core tests: PASS` — 8 grupos: `keys`, `config`, `humanizer`, `override`, `bones`, `target`, `scope`, `ipc` |
+| `python tools\hardening_audit.py --static-only` | **clean** em 0.68 s: core/panel 0 URLs e 0 imports proibidos; fonte 51 arquivos, 0 APIs proibidas/telemetria/nomes legados; 0 processos ONZ |
+| IPC real (core ao vivo, pipe `\\.\pipe\onz-s21-test`, config temp) | `ping` ok; `status` com `phase=running`, gates disco/runtime/em partida OK, `keys` default, `status.config` v5; `get_config` fov 8.0/tau 35.0; `set_config` válido (fov 4.2, `visibility_grace_ms=140`, tau 44, `override_residual_deg=3.3`, `rcs.weapons.deagle=true`, `keys.aim_mode=toggle`) → `ok/applied`, persistiu em disco, `status.config` atualizado, 3× `config ....... atualizado em runtime via painel (...)`, `status.keys.aim_mode=toggle` reparseado; rejeições (`lbutton`, `always`+hold, config ausente, não-objeto) não alteraram o disco; `apply_preset casual` (fov 9.0) persistido; preset inexistente rejeitado; `reset_config` → defaults v5 (fov 8.0, aim `xbutton2`, triggerbot `false`) persistidos + `status.keys` de volta; reconexão de cliente ok; `panic` → `panic_active=true` + `counters.safety.panic_events` incrementado + log `panic ........ ativado pelo painel`; `rearm` → `panic_active=false`; `stop` → saída graciosa (`parada ........ solicitada pelo painel`), resumo e stats `stats\last-session.json` + `session-20261230-090428.json` (3352 B cada), sessão 3.7 s / 462 ticks |
+| Painel + core ao vivo (fase A) | `onz-panel --duration 6 --capture-visible --pipe onz-s21-panel --config <temp>`: log `ipc .......... core online`, attach read-only ao pid 17320 (`acesso 0x1010`), `jogo ......... cs2 pid 17320 build 27459479`, `painel ....... encerrado`, stderr vazio |
+| Overlay em tela real (1920×1080, CS2 em foco) | Captura `panel-s21-overlay.png`: HUD `ONZ / CS2 | painel | build 27459479` com core online/pid/uptime/gates/teclas/sessão/overlay fps/stream-proof OFF, ESP com caixas, barra HP, esqueletos, snaplines, labels (`CS2_40 [CT] 100`, `11m other VIS`), círculo FOV tracejado e crosshair; alvo destacado em amarelo no HUD |
+| Menu aberto (Insert) e 6 abas | `Insert` abriu o menu (log `painel ...... menu aberto (interativo; Insert fecha e devolve o foco ao CS2)`), janela ImGui ~900×700 centrada com título `ONZ / CS2 - painel`, versão v0.2.0 e 6 abas; capturas arquivadas `panel-s21-{aim,visual,world,config,ac,info}.png` mostram cada aba renderizada (WORLD com dados reais do core e aviso de S2.2; AC com gates/checks/contrato; INFO com produto/sessão/caminhos) |
+| Clique sintético em CONFIG → preset `streamer` | Toast `config aplicada no core (hot-swap em runtime)`; log do core `config ....... atualizado em runtime via painel (fov=6.5deg osso=head tick=125Hz rcs=sim scope=auto triggerbot=nao)`; disco atualizado (`fov=6.5`, `tau=40.0`); `panel-s21-config.png` |
+| Fechar menu (Insert) e retorno de foco | Log `painel ...... menu fechado (click-through)`, foreground volta ao `cs2` (pid 17320) e o overlay continua visível com ESP/HUD (`panel-s21-overlay.png`) após a correção do z-order (ambos são topmost; o CS2 subia por cima ao recuperar foco) |
+| F8 stream-proof | Log `overlay ...... stream-proof ON` e depois `overlay ...... stream-proof OFF` (toggle aplicado no overlay e refletido no HUD) |
+| Pacote (`package_release.ps1 -SignUpdate`) | build C++ + hub OK; stage 14 arquivos/15,87 MB; `ONZ-Setup-0.2.0.exe` 5 838 274 B (sha256 `6BD5A1AF522DB2A107A506516BBEA26F37D9C023E9AA50121F69468CB04A5B2C`); `.sig` + `dist\latest.json` com assinatura idêntica; hub do stage == release (`B9DCF5F4…`, inalterado); core/panel do stage == build (sha256 acima) |
+| Instalação silenciosa em diretório temp | exit 0; 15 arquivos; 4 presets; hub e painel == stage; `onz-core --version` 0.2.0; `--verify --soak 1` 7/7 PASS `SMOKE OK`; `--dry-run --preset casual --duration 2` 250 ticks/0 falhas/0 sends; desinstalação exit 0 removeu o diretório |
+| Sobre-instalação em `%LOCALAPPDATA%\Programs\ONZ` | exit 0; `config\local.json` (ainda v4 em disco) e `stats\last-session.json` preservados (sha256 `4E2D1E6D…` / `00C93FFA…` idênticos); binários, default e presets iguais ao stage; `onz-core --version` 0.2.0 |
+
+## Correções achadas na validação
+
+- **Foco do menu:** `SetForegroundWindow` sozinho era bloqueado pelo foreground
+  lock com o CS2 em primeiro plano; `request_focus()` passou a anexar a fila de
+  input à thread em foco (`AttachThreadInput`) e ativar o overlay, permitindo
+  clicar nas abas e preset.
+- **Z-order ao fechar o menu:** CS2 e overlay são `HWND_TOPMOST`; ao devolver o
+  foco ao CS2, o jogo subia acima do overlay e o HUD/ESP sumia da captura.
+  `OverlayWindow::show(true)` agora reafirma `HWND_TOPMOST` em todo frame visível
+  com `SWP_NOACTIVATE` (sem roubar foco); revalidado com menu aberto → fechado →
+  overlay visível e `cs2` em foreground.
+
+## Limites
+
+- **Sem input físico:** a interação do menu (cliques/Insert) e o toggle F8
+  usaram input sintético (`SetCursorPos`/`mouse_event`/`keybd_event`) apenas como
+  smoke de UI/hot-swap; gates de tecla, panic, override v5, scope manual,
+  `defer_when_user_firing` e a suavidade real da mira em partida com mouse e
+  teclado físicos seguem sendo o item Tier S #2.
+- **WORLD:** a aba existe no layout mas é placeholder do S2.2 (sem dados
+  simulados); bomb timer/defuse, granadas, inventário/economia ficam para o
+  próximo lote.
+- **Visibilidade:** continua via `m_bSpottedByMask` + graça; raycast/oclusão
+  real é S3.
+- **Config instalado:** `local.json` v4 em disco migra para v5 em memória até
+  salvar/aplicar pelo hub ou pelo painel.
+- **Stream-proof:** cobre captura por APIs do Windows (`WDA_EXCLUDEFROMCAPTURE`);
+  captura por hardware externo não é coberta.
+- **Release/updater:** repo privado sem release pública; o fluxo
+  `latest.json → download → Inno` segue não exercitado ponta a ponta.

@@ -94,6 +94,7 @@ struct SessionReport {
 };
 
 nlohmann::json engagement_to_json(const EngagementRecord& r);
+nlohmann::json counters_to_json(const SessionCounters& c);
 nlohmann::json session_to_json(const SessionReport& report);
 std::filesystem::path write_session_stats(const std::filesystem::path& dir, const SessionReport& report,
                                           std::string& err);

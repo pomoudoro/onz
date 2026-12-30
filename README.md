@@ -18,7 +18,7 @@
 |---|---|
 | **S0** — destravar (toolchain, repo, `build.json`) | ✅ concluído |
 | **S1** — v0.1 só mira (`onz-core`) | ✅ concluído — S1.1–S1.10: gate 2 pontas + smoke 7/7, offsets 19 globais/39 campos, alvo/FOV/histerese, ossos, mira `SendInput` calibrada, humanizer v1, config/stats e 3 sessões offline (71.4% hits, 10 kills HS, reação 186 ms, aquisição 351 ms, erro 0.38°) |
-| **S2** — v0.2 cara de produto (`onz-panel`, `onz-hub`, RCS/spray, triggerbot, perfis finos por arma, AWP scope/noscope, ESP/skeleton) | 🔄 em andamento — S2.1 `onz-panel` ESP/skeleton validado; S2.2 mira precisa (humanizer v2 + lead + config v2); S2.3 perfis por arma (AK/M4/AWP/SSG/pistol/Deagle) + RCS + scope auto + triggerbot validados offline (config v3) + `onz-hub` Tauri 2 (onboarding, tray, updater assinado, feed de offsets Ed25519) + instalador Inno Setup `ONZ-Setup-0.2.0.exe` validado; refinamentos v0.2/config v4 (keybinds/panic, override humano, visibilidade, mix de ossos, lead por velocidade real, presets casual/pro/streamer/rage, testes C++ e hub 8/8) e refinamentos v5 (suavidade da mira: QPC, perfil em sino, envelope dos desvios, tremor senoidal, feedforward, override por janela acumulada 2,5°/80 ms, config v5 com migração v4→v5, hub v5, presets v5, pacote `ONZ-Setup-0.2.0.exe` reassinado) e S2.4 hardening/auditoria estilo-VAC (scanner próprio read-only `tools/hardening_audit.py`, strings neutras, zero telemetria — [docs/hardening.md](docs/hardening.md)) concluídos — ver [docs/checklist-melhorias.md](docs/checklist-melhorias.md); falta a validação ao vivo com input físico |
+| **S2** — v0.2 cara de produto (`onz-panel`, `onz-hub`, RCS/spray, triggerbot, perfis finos por arma, AWP scope/noscope, ESP/skeleton) | 🔄 em andamento — S2.1 `onz-panel` reescrito em Dear ImGui + D3D11 com 6 abas (AIM/VISUAL/WORLD/CONFIG/AC/INFO), editor de config/presets/hotkeys via named pipe `\\.\pipe\onz-core` (core dono do config, hot-swap em runtime), HUD stats, ESP e toggle stream-proof F8 — [docs/panel.md](docs/panel.md); S2.2 mira precisa (humanizer v2 + lead + config v2); S2.3 perfis por arma (AK/M4/AWP/SSG/pistol/Deagle) + RCS + scope auto + triggerbot validados offline (config v3) + `onz-hub` Tauri 2 (onboarding, tray, updater assinado, feed de offsets Ed25519) + instalador Inno Setup `ONZ-Setup-0.2.0.exe` validado; refinamentos v0.2/config v4 (keybinds/panic, override humano, visibilidade, mix de ossos, lead por velocidade real, presets casual/pro/streamer/rage, testes C++ e hub 8/8) e refinamentos v5 (suavidade da mira: QPC, perfil em sino, envelope dos desvios, tremor senoidal, feedforward, override por janela acumulada 2,5°/80 ms, config v5 com migração v4→v5, hub v5, presets v5, pacote `ONZ-Setup-0.2.0.exe` reassinado) e S2.4 hardening/auditoria estilo-VAC (scanner próprio read-only `tools/hardening_audit.py`, strings neutras, zero telemetria — [docs/hardening.md](docs/hardening.md)) concluídos — ver [docs/checklist-melhorias.md](docs/checklist-melhorias.md); faltam o WORLD/bomb+granadas do S2.2 e a validação ao vivo com input físico |
 | **S3** — v1.0 público + research (raycast/visibilidade, ...) | ⏳ |
 
 ## Começar aqui
@@ -37,9 +37,9 @@
                         │ PROCESS_VM_READ + ReadProcessMemory (SÓ leitura)
         ┌───────────────┴──────────────┐        ┌───────────────────────────┐
         │ onz-core.exe (C++20 x64)     │◄──────►│ onz-panel.exe             │
-        │ proc → build gate → offsets  │ status │ overlay ESP (S2.1):       │
-        │ → entities → alvo → humanizer│ config │ FOV circle · HUD · status │
-        │ RCS · scope · triggerbot     │        │                           │
+        │ proc → build gate → offsets  │ pipe   │ ImGui + D3D11: 6 abas,    │
+        │ → entities → alvo → humanizer│ status │ editor/presets, HUD, ESP, │
+        │ RCS · scope · triggerbot     │ config │ F8 stream-proof (read-only)│
         └───────────────┬──────────────┘        └───────────────────────────┘
                         │ SendInput relativo              ▲
                         ▼                                 │ spawn + --stop-event
@@ -77,18 +77,21 @@ src/core/                            onz-core.exe (C++20, Win32, namespace onz::
   input/                             keybinds (hold/toggle/always) + panic
   assist/                            RCS, scope controller (AWP/SSG) e triggerbot
   config/ stats/                     config JSON e estatísticas de sessão
-src/panel/                            onz-panel.exe (overlay ESP Win32/GDI+)
-tests/core_tests.cpp                 testes C++ do core (7 grupos, registrado no CTest)
+src/panel/                            onz-panel.exe (overlay Dear ImGui + D3D11, menu 6 abas, IPC)
+src/core/ipc/                        named pipe JSON core ↔ painel (CoreIpcServer/IpcClient)
+tests/core_tests.cpp                 testes C++ do core (8 grupos, registrado no CTest)
 hub/                                 onz-hub (Tauri 2): UI estática + backend Rust + tray/updater
 installer/onz.iss                     instalador Inno Setup per-user (sem admin)
 tools/package_release.ps1             build + stage + ISCC + assinatura minisign/latest.json
 tools/sign_offsets_feed.py            manifesto Ed25519 do feed de offsets
 docs/offsets.md                      pipeline/REA dos offsets da build
 docs/hub.md                          arquitetura do hub, feed assinado, updater, instalador e evidências
-docs/validation.md                   evidência das sessões offline (S1.10, S2.2, S2.3), hub, refinamentos v4/v5 e S2.4
+docs/panel.md                        arquitetura do painel ImGui/D3D11, abas, protocolo IPC e limites (S2.1)
+docs/validation.md                   evidência das sessões offline (S1.10, S2.2, S2.3), hub, refinamentos v4/v5, S2.4 e S2.1
 docs/hardening.md                    auditoria S2.4 (metodologia, contrato read-only, saídas reais e limites)
-docs/checklist-melhorias.md          checklist dos lotes de refinamentos v0.2 (config v4/v5/S2.4) e limites
+docs/checklist-melhorias.md          checklist dos lotes de refinamentos v0.2 (config v4/v5/S2.4/S2.1) e limites
 third_party/nlohmann/                JSON (MIT)
+third_party/imgui/                   Dear ImGui v1.93.1 vendorizado (MIT)
 ```
 
 ## Build
@@ -151,6 +154,28 @@ conferido pelo PID do hub), validação espelhada do parser do core, **Restaurar
 padrão** e indicador de alterações não salvas; aplicar preset, descartar mudanças
 e carregar padrão/preset passam por modal de confirmação.
 
+### Painel (S2.1)
+
+Rode o core com `--run` e o painel na mesma sessão (`--pipe` igual nos dois;
+default `\\.\pipe\onz-core`):
+
+```powershell
+.\build\x64-release\bin\onz-core.exe --run --config config\local.json
+.\build\x64-release\bin\onz-panel.exe
+```
+
+**Insert** abre/fecha o menu com 6 abas (AIM/VISUAL/WORLD/CONFIG/AC/INFO);
+**F8** alterna o stream-proof (`WDA_EXCLUDEFROMCAPTURE`). A aba **CONFIG** edita
+o config do core (Aplicar/Descartar com validação, presets
+`casual/pro/streamer/rage`, reset defaults v5, hotkeys, mouse/sensibilidade e
+Panic/Rearmar/Parar core); o core valida, grava `config/local.json` e aplica em
+runtime (hot-swap) pelo pipe. Com o core offline o painel mostra o config local
+em leitura. Flags: `--pid`, `--offsets-dir`, `--config`, `--pipe`, `--duration`,
+`--fps`, `--all`, `--no-fov`, `--no-box`, `--no-skeleton`, `--no-snaplines`,
+`--no-target`, `--capture-visible`. O painel não envia input; lê o CS2 só com
+`0x1010` + `ReadProcessMemory`. Arquitetura, protocolo IPC e limites em
+[docs/panel.md](docs/panel.md).
+
 ### CLI do core
 
 ```text
@@ -166,6 +191,7 @@ onz-core --calibrate              mede counts/grau da sensibilidade no jogo em f
 onz-core --stats [--json]         resumo da última sessão (stats/last-session.json)
 
 Opções: --pid <pid>  --offsets-dir <dir>  --config <arquivo>  --duration <seg>
+        --pipe <nome>                 named pipe do painel (default \\.\pipe\onz-core)
         --preset <nome|arquivo>       usa config/presets/<nome>.json (casual, pro,
                                       streamer, rage) ou um caminho direto
         --seed <n>   --soak <segundos>    --json
@@ -285,6 +311,7 @@ em `config/local.json` (backup `.bak`). Detalhes em
 - Modal de confirmação de preset: [hub-v0.2-confirm.png](docs/validation/hub-v0.2-confirm.png)
 - Hub instalado (`%LOCALAPPDATA%\Programs\ONZ`): [hub-v0.2-installed.png](docs/validation/hub-v0.2-installed.png)
 - Evidências S2.3 da UI instalada: `docs/validation/hub-s2.3-*.png`
+- Painel S2.1: overlay [panel-s21-overlay.png](docs/validation/panel-s21-overlay.png) · abas [AIM](docs/validation/panel-s21-aim.png) · [VISUAL](docs/validation/panel-s21-visual.png) · [WORLD](docs/validation/panel-s21-world.png) · [CONFIG](docs/validation/panel-s21-config.png) · [AC](docs/validation/panel-s21-ac.png) · [INFO](docs/validation/panel-s21-info.png)
 
 ## Estatísticas e validação
 
@@ -422,6 +449,30 @@ PASS, dry-run 250 ticks/0 falhas) e sobre-instalação preservou
 [docs/hardening.md](docs/hardening.md). A validação ao vivo com input físico
 segue pendente.
 
+Painel Dear ImGui/D3D11 + IPC S2.1 (30/12/2026): `onz-panel` reescrito com
+overlay ImGui v1.93.1 + D3D11, menu de 6 abas, editor/presets/hotkeys via named
+pipe `\\.\pipe\onz-core` (core dono do config, hot-swap em runtime), HUD de
+sessão, ESP e stream-proof por F8 — detalhes em [docs/panel.md](docs/panel.md).
+`ctest` 1/1 e `onz_tests` 8 grupos PASS (`keys, config, humanizer, override,
+bones, target, scope, ipc`); hardening `--static-only` **clean** (fonte 51
+arquivos, core/panel 0 URLs/imports proibidos). IPC real com CS2 em partida
+(pid 17320, `signOnState=6`): `set_config` válido persistido + hot-swap
+(`fov=4.2`, `visibility_grace_ms=140`, tau 44, override 3.3°, deagle RCS on, aim
+toggle), rejeições sem alterar disco, preset `casual` (fov 9.0), reset defaults
+v5, reconexão, panic (contador+log) → rearm e stop gracioso com stats (3352 B).
+Painel + core ao vivo: attach `0x1010`, `ipc core online`, overlay em tela
+1920×1080 e 6 abas renderizadas; clique sintético em CONFIG → preset `streamer`
+→ hot-swap no core (fov 6.5/tau 40.0) e disco atualizado; Insert fecha o menu,
+foco volta ao CS2 e o overlay continua visível após reafirmar `HWND_TOPMOST` a
+cada frame visível; F8 alternou `stream-proof ON/OFF` no log. Pacote `-SignUpdate`:
+stage 14 arquivos/15,87 MB, `ONZ-Setup-0.2.0.exe` 5 838 274 B (sha256
+`6BD5A1AF522DB2A107A506516BBEA26F37D9C023E9AA50121F69468CB04A5B2C`), `.sig` +
+`latest.json` com assinatura idêntica; temp install 15 arquivos, `--verify --soak
+1` 7/7 PASS `SMOKE OK`, dry-run 250 ticks/0 falhas, uninstall ok; sobre-instalação
+preservou `config\local.json` e `stats\last-session.json`. Limites: WORLD é
+placeholder do S2.2; UI testada com input sintético (sem sessão física); repo
+privado sem release pública.
+
 Contrato do gate: **disco** = tamanho + sha256 de `cs2.exe`, `client.dll`,
 `engine2.dll` e `csgo/steam.inf` contra `offsets/builds/27459479/build.json` +
 valores do `steam.inf`; **runtime** = `dwBuildNumber` (contador interno do
@@ -436,7 +487,7 @@ Detalhes em [docs/offsets.md](docs/offsets.md).
 ## Escopo
 
 - **v0.1 (S1):** leitura + alvo + ossos + humanizer + calibração + stats + validação offline em bots (concluído).
-- **v0.2 (S2):** polimento de HS por arma (spray/recuo/RCS, perfis finos, AWP com scope e noscope), triggerbot, `onz-panel` (overlay ESP atual; abas ImGui/D3D11 completas pendentes), ESP/skeleton do recorte, bomb, hub/onboarding/updater/instalador (S2.3 concluído), refinamentos v4 (keybinds/panic, override humano, visibilidade, mix de ossos, lead real, presets) e refinamentos v5 (suavidade da mira: QPC, perfil sino, envelope dos desvios, tremor senoidal, feedforward, override por janela acumulada) e hardening/auditoria S2.4 (scanner read-only próprio, strings neutras, zero telemetria — [docs/hardening.md](docs/hardening.md)) concluídos; falta a validação ao vivo com input físico.
+- **v0.2 (S2):** polimento de HS por arma (spray/recuo/RCS, perfis finos, AWP com scope e noscope), triggerbot, `onz-panel` completo (Dear ImGui + D3D11, 6 abas, editor de config/presets/hotkeys via IPC com core dono do config, HUD/ESP, stream-proof F8 — [docs/panel.md](docs/panel.md)), hub/onboarding/updater/instalador (S2.3 concluído), refinamentos v4 (keybinds/panic, override humano, visibilidade, mix de ossos, lead real, presets) e refinamentos v5 (suavidade da mira: QPC, perfil sino, envelope dos desvios, tremor senoidal, feedforward, override por janela acumulada) e hardening/auditoria S2.4 (scanner read-only próprio, strings neutras, zero telemetria — [docs/hardening.md](docs/hardening.md)) concluídos; WORLD/bomb+granadas do S2.2 e a validação ao vivo com input físico seguem pendentes.
 - **Fora do B1:** silent aim, resolver, anti-aim, chams, glow, no flash/smoke, third person, no zoom, skin changer.
 - **Research S3:** raycast/visibilidade (wall check), KMDF em VM, HID, DMA, leaked certs (FACEIT/GC) — sem promessa de bypass.
 

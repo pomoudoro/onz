@@ -33,6 +33,7 @@ add_executable(onz-core
   src/core/config/config.cpp
   src/core/stats/stats.cpp
   src/core/session/session.cpp
+  src/core/ipc/ipc.cpp
 )
 
 target_include_directories(onz-core PRIVATE
@@ -70,6 +71,11 @@ set_target_properties(onz-core PROPERTIES
 add_executable(onz-panel
   src/panel/main.cpp
   src/panel/overlay.cpp
+  src/panel/esp.cpp
+  src/panel/menu.cpp
+  src/panel/menu_config.cpp
+  src/panel/menu_info.cpp
+  src/panel/panel_ipc.cpp
   src/core/common.cpp
   src/core/proc/proc.cpp
   src/core/mem/mem.cpp
@@ -83,6 +89,14 @@ add_executable(onz-panel
   src/core/stats/stats.cpp
   src/core/aim/aim.cpp
   src/core/session/session.cpp
+  src/core/ipc/ipc.cpp
+  third_party/imgui/imgui.cpp
+  third_party/imgui/imgui_draw.cpp
+  third_party/imgui/imgui_tables.cpp
+  third_party/imgui/imgui_widgets.cpp
+  third_party/imgui/imgui_stdlib.cpp
+  third_party/imgui/imgui_impl_win32.cpp
+  third_party/imgui/imgui_impl_dx11.cpp
 )
 
 target_include_directories(onz-panel PRIVATE
@@ -111,7 +125,9 @@ target_link_libraries(onz-panel PRIVATE
   bcrypt
   user32
   winmm
-  gdiplus
+  d3d11
+  dxgi
+  d3dcompiler
 )
 
 set_target_properties(onz-panel PROPERTIES
@@ -133,6 +149,7 @@ add_executable(onz_tests
   src/core/input/keys.cpp
   src/core/config/config.cpp
   src/core/stats/stats.cpp
+  src/core/ipc/ipc.cpp
 )
 
 target_include_directories(onz_tests PRIVATE

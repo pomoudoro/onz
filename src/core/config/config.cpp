@@ -347,7 +347,16 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
         err = fmt("JSON invalido em %s: %s", narrow(path.wstring()).c_str(), e.what());
         return false;
     }
+    return config_from_json(j, out, err);
+}
+
+bool config_from_json(const json& j, Config& out, std::string& err) {
+    err.clear();
     try {
+        if (!j.is_object()) {
+            err = "config precisa ser um objeto JSON";
+            return false;
+        }
         Config c = make_default_config();  // v3
         const int src_version = j.value("version", 1);
         if (j.contains("aim") && j["aim"].is_object()) {
@@ -541,16 +550,14 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
         out = std::move(c);
         return true;
     } catch (const std::exception& e) {
-        err = fmt("config invalido em %s: %s", narrow(path.wstring()).c_str(), e.what());
+        err = fmt("config invalido: %s", e.what());
         return false;
     }
 }
 
-bool save_config(const std::filesystem::path& path, const Config& cfg, std::string& err) {
-    try {
-        std::error_code ec;
-        std::filesystem::create_directories(path.parent_path(), ec);
-        json j;
+json config_to_json(const Config& cfg) {
+    json j;
+    {
         j["version"] = cfg.version;
         j["aim"] = {{"enabled", cfg.aim.enabled},
                     {"tick_hz", cfg.aim.tick_hz},
@@ -623,12 +630,21 @@ bool save_config(const std::filesystem::path& path, const Config& cfg, std::stri
                      {"triggerbot_mode", cfg.keys.triggerbot_mode},
                      {"panic", cfg.keys.panic}};
         j["stats"] = {{"dir", cfg.stats.dir}};
+    }
+    return j;
+}
+
+bool save_config(const std::filesystem::path& path, const Config& cfg, std::string& err) {
+    try {
+        std::error_code ec;
+        std::filesystem::create_directories(path.parent_path(), ec);
+        if (path.parent_path().empty()) { /* arquivo no cwd */ }
         std::ofstream out(path, std::ios::binary | std::ios::trunc);
         if (!out) {
             err = "nao consegui escrever " + narrow(path.wstring());
             return false;
         }
-        out << j.dump(2) << "\n";
+        out << config_to_json(cfg).dump(2) << "\n";
         return out.good();
     } catch (const std::exception& e) {
         err = fmt("falha ao gravar config: %s", e.what());

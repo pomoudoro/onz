@@ -171,6 +171,9 @@ public:
     std::vector<EngagementRecord> take_finished();
 
     const HumanizerConfig& config() const noexcept { return cfg_; }
+    // Troca a configuracao em runtime (IPC do painel). O engajamento em
+    // andamento mantem os parametros sorteados; o proximo usa a config nova.
+    void reconfigure(const HumanizerConfig& cfg) noexcept { cfg_ = cfg; }
 
 private:
     void finalize(double now_ms, bool aborted, AbortReason reason);

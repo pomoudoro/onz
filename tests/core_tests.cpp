@@ -6,12 +6,15 @@
 #include "core/entities/entities.hpp"
 #include "core/human/human.hpp"
 #include "core/input/keys.hpp"
+#include "core/ipc/ipc.hpp"
 #include "core/offsets/offsets.hpp"
 #include "core/target/target.hpp"
 
 #include <windows.h>
 
 #include <array>
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -20,6 +23,7 @@
 #include <iostream>
 #include <map>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace onz;
@@ -178,6 +182,75 @@ void test_config(const std::filesystem::path& src) {
           "roundtrip campos v5");
     check(r.keys.aim == "xbutton2" && r.keys.panic == "end", "roundtrip keys");
     check(r.scope.respect_manual && r.triggerbot.defer_when_user_firing, "roundtrip flags");
+
+    // JSON canonico (usado pelo IPC do painel): config_to_json <-> config_from_json.
+    {
+        Config tuned = make_default_config();
+        tuned.aim.target.fov_deg = 3.5f;
+        tuned.aim.target.bone = kBoneChest;
+        tuned.aim.target.mode = TargetMode::Distance;
+        tuned.humanizer.correction_tau_ms = 42.0f;
+        tuned.humanizer.arc_pct = 18.0f;
+        tuned.humanizer.seed = 123456789ULL;
+        tuned.rcs.per_weapon[static_cast<size_t>(WeaponClass::Deagle)] = true;
+        tuned.scope.mode = ScopeMode::Scope;
+        tuned.scope.zoom = 2;
+        tuned.triggerbot.enabled = true;
+        tuned.keys.aim = "xbutton2";
+        tuned.keys.aim_mode = "toggle";
+        tuned.keys.triggerbot = "always";
+        tuned.keys.triggerbot_mode = "always";
+        tuned.stats.dir = "stats-alt";
+        const nlohmann::json j = config_to_json(tuned);
+        check(j.value("version", 0) == 5, "config_to_json version");
+        check(j.contains("humanizer") && j["humanizer"].contains("weapons") && j["humanizer"]["weapons"].contains("ak"),
+              "config_to_json weapons");
+        check(j["keys"].value("aim_mode", std::string()) == "toggle", "config_to_json keys");
+        Config back;
+        std::string jerr;
+        check(config_from_json(j, back, jerr), "config_from_json roundtrip: " + jerr);
+        const nlohmann::json j2 = config_to_json(back);
+        check(j2 == j, "config_to_json(config_from_json(j)) == j");
+        check(approx(back.aim.target.fov_deg, 3.5f) && back.aim.target.bone == kBoneChest &&
+                  back.aim.target.mode == TargetMode::Distance,
+              "json roundtrip aim");
+        check(approx(back.humanizer.correction_tau_ms, 42.0f) && approx(back.humanizer.arc_pct, 18.0f) &&
+                  back.humanizer.seed == 123456789ULL,
+              "json roundtrip humanizer");
+        check(back.rcs.per_weapon[static_cast<size_t>(WeaponClass::Deagle)] &&
+                  !back.rcs.per_weapon[static_cast<size_t>(WeaponClass::AWP)],
+              "json roundtrip rcs weapons");
+        check(back.scope.mode == ScopeMode::Scope && back.scope.zoom == 2, "json roundtrip scope");
+        check(back.triggerbot.enabled && back.keys.aim_mode == "toggle" && back.keys.triggerbot == "always" &&
+                  back.stats.dir == "stats-alt",
+              "json roundtrip keys/trigger/stats");
+        // Clamps e defaults continuam valendo no parser do IPC.
+        nlohmann::json clamped = j;
+        clamped["humanizer"]["override_residual_deg"] = 999.0;
+        clamped["humanizer"]["correction_tau_ms"] = 0.1;
+        clamped["triggerbot"]["delay_ms"] = -10.0;
+        Config cback;
+        check(config_from_json(clamped, cback, jerr), "config_from_json clamps: " + jerr);
+        check(approx(cback.humanizer.override_residual_deg, 15.0f) && approx(cback.humanizer.correction_tau_ms, 1.0f) &&
+                  approx(cback.triggerbot.delay_ms, 0.0f),
+              "config_from_json aplica clamps");
+        nlohmann::json partial = nlohmann::json::object();
+        partial["aim"] = {{"fov_deg", 6.0}};
+        Config pback;
+        check(config_from_json(partial, pback, jerr) && approx(pback.aim.target.fov_deg, 6.0f) &&
+                  pback.version == 5 && pback.keys.aim == "xbutton2",
+              "config_from_json parcial mantem defaults");
+        nlohmann::json not_obj = nlohmann::json::array();
+        Config nback;
+        check(!config_from_json(not_obj, nback, jerr) && !jerr.empty(), "config_from_json rejeita nao-objeto");
+        // Keys invalidas via parse_key_bindings (mesma checagem do set_config).
+        KeyBindings kb;
+        std::string kerr;
+        check(!parse_key_bindings("lbutton", "hold", "xbutton1", "hold", "end", kb, kerr),
+              "set_config rejeita botao esquerdo");
+        check(!parse_key_bindings("always", "toggle", "xbutton1", "hold", "end", kb, kerr),
+              "set_config rejeita always fora do modo always");
+    }
 
     // Migracao v3 -> v4: preserva valores existentes e adiciona defaults novos.
     const auto v3_path = tmp / "v3.json";
@@ -677,6 +750,81 @@ void test_scope_and_rcs() {
     check(!r.active && r.just_ended, "rcs encerra apos tail");
 }
 
+// ------------------------------------------------------------------- ipc ---
+
+void test_ipc() {
+    const std::string pipe_name =
+        "\\\\.\\pipe\\onz-core-test-" + std::to_string(static_cast<unsigned long>(GetCurrentProcessId()));
+    const std::wstring wname = normalize_pipe_name(pipe_name);
+    check(normalize_pipe_name("onz-core") == L"\\\\.\\pipe\\onz-core", "normalize_pipe_name prefixo");
+    check(normalize_pipe_name("\\\\.\\pipe\\onz-core") == L"\\\\.\\pipe\\onz-core", "normalize_pipe_name preserva");
+
+    CoreIpcServer server;
+    std::atomic<int> handled{0};
+    std::string serr;
+    const bool started = server.start(wname,
+                                      [&](const nlohmann::json& req) -> nlohmann::json {
+                                          ++handled;
+                                          const std::string cmd = req.value("cmd", std::string());
+                                          if (cmd == "ping") {
+                                              return {{"ok", true},
+                                                      {"pong", true},
+                                                      {"echo", req.value("msg", std::string())}};
+                                          }
+                                          if (cmd == "fail") return {{"ok", false}, {"error", "teste"}};
+                                          return {{"ok", false}, {"error", "desconhecido"}};
+                                      },
+                                      &serr);
+    check(started, "ipc server start: " + serr);
+    if (!started) return;
+
+    IpcClient client;
+    std::string err;
+    bool connected = false;
+    for (int i = 0; i < 40 && !connected; ++i) {
+        connected = client.connect(wname, &err);
+        if (!connected) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    check(connected, "ipc client connect: " + err);
+    if (connected) {
+        nlohmann::json resp;
+        std::string rerr;
+        check(client.request({{"cmd", "ping"}, {"msg", "onz"}}, resp, &rerr, 1000), "ipc ping request: " + rerr);
+        check(resp.value("ok", false) && resp.value("pong", false) && resp.value("echo", std::string()) == "onz",
+              "ipc ping resposta");
+        check(client.request({{"cmd", "fail"}}, resp, &rerr, 1000), "ipc fail request");
+        check(resp.is_object() && !resp.value("ok", true) && resp.value("error", std::string()) == "teste",
+              "ipc fail resposta");
+        client.disconnect();
+        check(!client.connected(), "ipc cliente desconectado");
+
+        // Servidor aceita reconexao: segundo cliente na mesma sessao do server.
+        IpcClient c2;
+        bool ok2 = false;
+        for (int i = 0; i < 40 && !ok2; ++i) {
+            ok2 = c2.connect(wname, &err);
+            if (!ok2) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        check(ok2, "ipc segunda conexao: " + err);
+        if (ok2) {
+            nlohmann::json r2;
+            std::string e2;
+            check(c2.request({{"cmd", "ping"}, {"msg", "2"}}, r2, &e2, 1000) &&
+                      r2.value("echo", std::string()) == "2",
+                  "ipc ping na segunda conexao: " + e2);
+            c2.disconnect();
+        }
+        // Cliente offline falha de forma limpa (sem travar).
+        IpcClient dead;
+        check(!dead.connect(L"\\\\.\\pipe\\onz-core-inexistente-teste", &err), "ipc connect pipe inexistente falha");
+    } else {
+        client.disconnect();
+    }
+    server.stop();
+    check(handled.load() >= 2, "ipc handler chamado");
+    check(!server.running(), "ipc server parado");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -694,6 +842,7 @@ int main(int argc, char** argv) {
     run("bones", test_bones_and_mixer);
     run("target", [&] { test_target_selector(src); });
     run("scope", test_scope_and_rcs);
+    run("ipc", test_ipc);
     if (g_failures == 0) {
         std::cout << "ONZ core tests: PASS\n";
         return 0;

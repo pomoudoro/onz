@@ -1,14 +1,21 @@
-#include "panel/overlay.hpp"
-
 #include "core/aim/aim.hpp"
 #include "core/common.hpp"
 #include "core/config/config.hpp"
 #include "core/entities/entities.hpp"
 #include "core/human/human.hpp"
+#include "core/ipc/ipc.hpp"
 #include "core/mem/mem.hpp"
 #include "core/proc/proc.hpp"
 #include "core/session/session.hpp"
+#include "core/stats/stats.hpp"
 #include "core/target/target.hpp"
+#include "panel/esp.hpp"
+#include "panel/menu.hpp"
+#include "panel/overlay.hpp"
+#include "panel/panel_ipc.hpp"
+#include "panel/panel_state.hpp"
+
+#include <imgui/imgui.h>
 
 #include <timeapi.h>
 
@@ -20,14 +27,18 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace {
 
 using namespace onz;
+using nlohmann::json;
+using namespace onz::panel;
 
 std::atomic<bool> g_stop{false};
 
@@ -48,6 +59,7 @@ struct PanelArgs {
     DWORD pid = 0;
     std::string offsets_dir;
     std::string config_path;
+    std::string pipe = kIpcPipeDefault;
     int duration_seconds = 0;
     double fps = 60.0;
     bool show_allies = false;
@@ -61,26 +73,28 @@ struct PanelArgs {
 };
 
 void print_usage() {
-    log_line("ONZ / CS2 — onz-panel (overlay visual read-only, bootstrap S2.1)");
+    log_line("ONZ / CS2 | onz-panel (overlay Dear ImGui + D3D11 + editor de config via IPC)");
     log_line("");
     log_line("Uso: onz-panel [opcoes]");
     log_line("");
     log_line("  --pid <pid>          alvo especifico (default: primeiro cs2.exe)");
     log_line("  --offsets-dir <d>    raiz offsets/ (default: sobe a partir do exe / ONZ_OFFSETS_DIR)");
-    log_line("  --config <arquivo>   config alternativo (default: config/default.json)");
+    log_line("  --config <arquivo>   config alternativo (default: config/local.json ou config/default.json)");
+    log_line("  --pipe <nome>        named pipe do core (default: \\\\.\\pipe\\onz-core)");
     log_line("  --duration <seg>     duracao da sessao; default: ate Ctrl+C / fechar");
     log_line("  --fps <n>            taxa do overlay (default: 60)");
-    log_line("  --all                mostra aliados tambem (ciano)");
-    log_line("  --no-fov             esconde o circulo de FOV");
-    log_line("  --no-box             esconde caixas/HP");
-    log_line("  --no-skeleton        esconde ossos/linhas do esqueleto");
-    log_line("  --no-snaplines       esconde as linhas do centro inferior");
-    log_line("  --no-target          nao destaca o alvo selecionado");
-    log_line("  --capture-visible    desliga WDA_EXCLUDEFROMCAPTURE (para screenshot de validacao)");
+    log_line("  --all                inicia mostrando aliados (ciano)");
+    log_line("  --no-fov             inicia sem o circulo de FOV");
+    log_line("  --no-box             inicia sem caixas/HP");
+    log_line("  --no-skeleton        inicia sem ossos/esqueleto");
+    log_line("  --no-snaplines       inicia sem linhas do centro inferior");
+    log_line("  --no-target          inicia sem destaque do alvo");
+    log_line("  --capture-visible    desliga WDA_EXCLUDEFROMCAPTURE (stream-proof OFF; para screenshot)");
     log_line("  --help               mostra esta ajuda");
     log_line("");
-    log_line("Leitura: PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION + ReadProcessMemory. Sem escrita/input.");
-    log_line("Visibilidade: m_bSpottedByMask (aprox., S2); raycast real de oclusao fica no S3.");
+    log_line("Teclas: Insert abre/fecha o menu (6 abas: AIM/VISUAL/WORLD/CONFIG/AC/INFO); F8 alterna stream-proof.");
+    log_line("Leitura: PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION + ReadProcessMemory. O painel nao envia input.");
+    log_line("Config: o core e dono do config (config/local.json), editado via pipe; presets e hotkeys valem em runtime.");
 }
 
 bool parse_args(int argc, wchar_t** argv, PanelArgs& args, std::string& err) {
@@ -94,6 +108,8 @@ bool parse_args(int argc, wchar_t** argv, PanelArgs& args, std::string& err) {
             args.offsets_dir = narrow(argv[++i]);
         } else if (arg == "--config" && i + 1 < argc) {
             args.config_path = narrow(argv[++i]);
+        } else if (arg == "--pipe" && i + 1 < argc) {
+            args.pipe = narrow(argv[++i]);
         } else if (arg == "--duration" && i + 1 < argc) {
             args.duration_seconds = std::atoi(narrow(argv[++i]).c_str());
         } else if (arg == "--fps" && i + 1 < argc) {
@@ -169,535 +185,578 @@ HWND find_game_window(DWORD pid) {
     return ws.best;
 }
 
-const char* def_label(int def, WeaponClass wc) {
-    switch (def) {
-        case 1: return "Deagle";
-        case 2: return "Dual Berettas";
-        case 4: return "Glock-18";
-        case 7: return "AK-47";
-        case 9: return "AWP";
-        case 16: return "M4A4";
-        case 40: return "SSG 08";
-        case 60: return "M4A1-S";
-        case 61: return "USP-S";
-        case 59:
-        case 42:
-        case 41: return "Knife";
-        default: return weapon_class_name(wc);
+struct ToggleKey {
+    int vk = 0;
+    bool prev = false;
+    explicit ToggleKey(int v) : vk(v) {}
+    bool tick() {
+        const bool down = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        const bool edge = down && !prev;
+        prev = down;
+        return edge;
     }
-}
-
-Gdiplus::Color rgba(int r, int g, int b, int a) {
-    return Gdiplus::Color(static_cast<BYTE>(a), static_cast<BYTE>(r), static_cast<BYTE>(g), static_cast<BYTE>(b));
-}
-
-float draw_text(Gdiplus::Graphics& g, const std::string& text, float x, float y, float px, const Gdiplus::Color& color,
-                bool bold = false) {
-    const std::wstring w = widen(text);
-    Gdiplus::Font font(L"Consolas", px, bold ? Gdiplus::FontStyleBold : Gdiplus::FontStyleRegular, Gdiplus::UnitPixel);
-    Gdiplus::SolidBrush shadow(rgba(0, 0, 0, 190));
-    Gdiplus::SolidBrush brush(color);
-    g.DrawString(w.c_str(), -1, &font, Gdiplus::PointF(x + 1.0f, y + 1.0f), &shadow);
-    g.DrawString(w.c_str(), -1, &font, Gdiplus::PointF(x, y), &brush);
-    return static_cast<float>(w.size()) * px * 0.56f;
-}
-
-struct RenderedPlayer {
-    const PawnEntity* pawn = nullptr;
-    bool ally = false;
-    bool visible = false;
-    bool is_target = false;
-    std::optional<Skeleton> skeleton;
-    std::array<Vec2, skel::kCount> screen{};
-    std::array<bool, skel::kCount> proj{};
-    bool has_box = false;
-    float min_x = 0, min_y = 0, max_x = 0, max_y = 0;
-    float dist_m = 0;
 };
 
-float fov_radius_px(const Vec3& eye, const QAngle& angles, float fov_deg, const std::array<float, 16>& matrix, int width,
-                    int height) {
-    const Vec3 fwd = forward_from_angles(angles);
-    Vec3 up{0.0f, 0.0f, 1.0f};
-    Vec3 right = normalized(Vec3{fwd.y * up.z - fwd.z * up.y, fwd.z * up.x - fwd.x * up.z, fwd.x * up.y - fwd.y * up.x});
-    const float rad = deg2rad(std::max(0.5f, fov_deg));
-    const Vec3 dir = fwd * std::cos(rad) + right * std::sin(rad);
-    Vec2 sp{};
-    if (!world_to_screen(matrix, width, height, eye + dir * 1000.0f, sp)) return 0.0f;
-    const float cx = static_cast<float>(width) * 0.5f;
-    const float cy = static_cast<float>(height) * 0.5f;
-    return std::hypot(sp.x - cx, sp.y - cy);
-}
-
-void draw_panel_hud(Gdiplus::Graphics& g, int width, int /*height*/, const std::string& heading,
-                    const std::vector<std::string>& lines, const std::vector<Gdiplus::Color>& colors) {
-    const float line_h = 17.0f;
-    size_t max_len = heading.size();
-    for (const auto& s : lines) max_len = std::max(max_len, s.size());
-    const float box_w = std::min(static_cast<float>(width) - 24.0f, 24.0f + static_cast<float>(max_len) * 7.5f);
-    const float box_h = 14.0f + line_h * static_cast<float>(lines.size() + 1);
-    Gdiplus::SolidBrush bg(rgba(8, 8, 12, 175));
-    Gdiplus::Pen edge(rgba(255, 75, 46, 190), 1.0f);
-    g.FillRectangle(&bg, 12.0f, 12.0f, box_w, box_h);
-    g.DrawRectangle(&edge, 12.0f, 12.0f, box_w, box_h);
-    draw_text(g, heading, 22.0f, 19.0f, 13.0f, rgba(255, 120, 96, 255), true);
-    float y = 19.0f + line_h;
-    for (size_t i = 0; i < lines.size(); ++i) {
-        const auto c = i < colors.size() ? colors[i] : Gdiplus::Color(230, 235, 240, 244);
-        draw_text(g, lines[i], 22.0f, y, 12.0f, c);
-        y += line_h;
+void refresh_last_session(PanelUi& ui) {
+    if (ui.stats_dir.empty()) return;
+    json ls;
+    std::string err;
+    if (load_json_file(std::filesystem::path(widen(ui.stats_dir)) / "last-session.json", ls, err) && ls.is_object()) {
+        ui.last_session = std::move(ls);
+        ui.have_last_session = true;
     }
 }
 
 int cmd_panel(const PanelArgs& args) {
-    Attachment a;
-    std::string err;
-    if (!attach_game(args.pid, args.offsets_dir, false, a, err)) {
-        log_error("ERRO: " + err);
-        return 1;
-    }
+    PanelUi ui;
+    ui.stream_proof = !args.capture_visible;
+    ui.vis.show_allies = args.show_allies;
+    ui.vis.show_fov = args.show_fov;
+    ui.vis.show_box = args.show_box;
+    ui.vis.show_skeleton = args.show_skeleton;
+    ui.vis.show_snaplines = args.show_snaplines;
+    ui.vis.show_target = args.show_target;
 
-    Config cfg = make_default_config();
+    // ---- config local (fallback offline) e ultima sessao ----
+    std::string err;
     const auto cfg_path = resolve_config_path(exe_dir(), std::filesystem::current_path(), args.config_path);
-    if (load_config(cfg_path, cfg, err)) {
-        log_info(fmt("config ....... %s (fov=%.1fdeg osso=%s alvo=%s aliados=%s)",
-                     narrow(cfg_path.wstring()).c_str(), cfg.aim.target.fov_deg, bone_name(cfg.aim.target.bone),
-                     target_mode_name(cfg.aim.target.mode),
-                     cfg.aim.target.ignore_teammates ? "ignorados" : "incluidos"));
+    ui.local_cfg_path = narrow(cfg_path.wstring());
+    if (load_config(cfg_path, ui.local_cfg, err)) {
+        ui.have_local_cfg = true;
+        log_info(fmt("config ....... %s (fallback offline; fonte de verdade e o core quando conectado)",
+                     ui.local_cfg_path.c_str()));
     } else {
+        ui.local_cfg = make_default_config();
+        ui.have_local_cfg = true;
         log_warn(fmt("config ....... usando defaults (%s)", err.c_str()));
     }
+    ui.stats_dir = narrow(resolve_stats_dir(cfg_path, std::filesystem::current_path(), ui.local_cfg).wstring());
+    refresh_last_session(ui);
 
-    UsermodeReader reader(a.process.handle());
-    const uintptr_t client = a.client.base;
-    const uintptr_t engine2 = a.engine2.base;
-    const auto& off = a.offsets;
-    if (off.global_offset("dwViewAngles") == Offsets::kMissing ||
-        off.global_offset("dwViewMatrix") == Offsets::kMissing ||
-        off.global_offset("dwWindowWidth") == Offsets::kMissing ||
-        off.global_offset("dwWindowHeight") == Offsets::kMissing) {
-        log_error("ERRO: globais de view/angulos ausentes no offsets.json");
-        return 1;
-    }
-    EntityReader entities(reader, off, client);
-    std::string eerr;
-    if (!entities.offsets_ok(&eerr)) {
-        log_error("ERRO: offsets de entidade incompletos: " + eerr);
-        return 1;
-    }
-
+    // ---- overlay D3D11 + ImGui ----
     OverlayWindow overlay;
-    if (!overlay.create(GetModuleHandleW(nullptr), !args.capture_visible, &err)) {
+    if (!overlay.create(GetModuleHandleW(nullptr), ui.stream_proof, &err)) {
         log_error("ERRO: overlay: " + err);
         return 1;
     }
-    log_info(fmt("overlay ...... onz-panel ativo (fps=%.0f, stream-proof=%s, aliados=%s; Ctrl+C encerra)", args.fps,
-                 args.capture_visible ? "OFF(--capture-visible)" : "on", args.show_allies ? "sim" : "nao"));
+    apply_onz_theme();
+    bool applied_stream_proof = ui.stream_proof;
+
+    // ---- IPC (thread propria: poll de status + fila de requests) ----
+    PanelIpc ipc;
+    ipc.start(args.pipe);
+    const std::wstring pipe_w = normalize_pipe_name(args.pipe);
+    log_info(fmt("ipc .......... cliente em %s (core dono do config)", narrow(pipe_w).c_str()));
 
     SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
     timeBeginPeriod(1);
 
     TargetSelector selector;
-    const TargetConfig tcfg = cfg.aim.target;
-    const ULONGLONG wall_start = GetTickCount64();
-    const ULONGLONG deadline =
-        args.duration_seconds > 0 ? wall_start + static_cast<ULONGLONG>(args.duration_seconds) * 1000ULL : 0;
-    const double period_ms = 1000.0 / args.fps;
-
+    std::unique_ptr<Attachment> att;
+    std::unique_ptr<UsermodeReader> reader;
+    std::unique_ptr<EntityReader> entities;
+    std::string attach_err;
+    ULONGLONG last_attach_try = 0;
+    ULONGLONG last_alive_check = 0;
+    TargetConfig eff_tcfg = ui.local_cfg.aim.target;
+    uint64_t eff_cfg_seq = 0;
+    int sign_on = -1;
+    ULONGLONG last_state_check = 0;
+    int width = 0, height = 0;
     HWND game_hwnd = nullptr;
     ULONGLONG last_hwnd_check = 0;
-    ULONGLONG last_state_check = 0;
-    int sign_on = -1;
-    int width = 0, height = 0;
-    int screen_x = 0, screen_y = 0;
+    bool focus_pending = false;
     double fps = 0.0;
-    ULONGLONG last_frame = GetTickCount64();
-    bool warned_wait = false;
-    std::string last_weapon = "-";
+    int last_sign_on_drawn = -1;
+
+    auto set_menu_open = [&](bool open) {
+        if (ui.menu_open == open) return;
+        ui.menu_open = open;
+        if (open) {
+            overlay.set_interactive(true);
+            ui.focus_next = true;
+            focus_pending = true;
+            log_info("painel ...... menu aberto (interativo; Insert fecha e devolve o foco ao CS2)");
+        } else {
+            overlay.set_interactive(false);
+            focus_pending = false;
+            if (game_hwnd && IsWindow(game_hwnd)) SetForegroundWindow(game_hwnd);
+            log_info("painel ...... menu fechado (click-through)");
+        }
+        ImGui::GetIO().MouseDrawCursor = open;
+    };
+
+    auto detach_game = [&](const char* reason) {
+        if (att) log_warn(fmt("jogo ......... desanexado: %s", reason));
+        entities.reset();
+        reader.reset();
+        att.reset();
+        ui.attached = false;
+        ui.game_pid = 0;
+        ui.game_build = 0;
+        sign_on = -1;
+        ui.sign_on = -1;
+        selector.reset();
+        if (ui.menu_open) set_menu_open(false);
+        overlay.show(false);
+    };
+
+    auto try_attach = [&]() {
+        auto a = std::make_unique<Attachment>();
+        std::string aerr;
+        if (!attach_game(args.pid, args.offsets_dir, false, *a, aerr)) {
+            if (aerr != attach_err) {
+                attach_err = aerr;
+                log_warn("jogo ......... aguardando CS2: " + aerr);
+            }
+            return false;
+        }
+        const auto& off = a->offsets;
+        if (off.global_offset("dwViewAngles") == Offsets::kMissing ||
+            off.global_offset("dwViewMatrix") == Offsets::kMissing ||
+            off.global_offset("dwWindowWidth") == Offsets::kMissing ||
+            off.global_offset("dwWindowHeight") == Offsets::kMissing) {
+            attach_err = "globais de view/angulos ausentes no offsets.json";
+            log_error("ERRO: " + attach_err);
+            return false;
+        }
+        auto r = std::make_unique<UsermodeReader>(a->process.handle());
+        auto e = std::make_unique<EntityReader>(*r, a->offsets, a->client.base);
+        std::string eerr;
+        if (!e->offsets_ok(&eerr)) {
+            attach_err = "offsets de entidade incompletos: " + eerr;
+            log_error("ERRO: " + attach_err);
+            return false;
+        }
+        att = std::move(a);
+        reader = std::move(r);
+        entities = std::move(e);
+        attach_err.clear();
+        ui.attached = true;
+        ui.game_pid = att->process.pid();
+        ui.game_build = att->meta.build;
+        last_state_check = 0;
+        log_info(fmt("jogo ......... cs2 pid %lu build %d (leitura read-only para o ESP; Ctrl+C encerra)",
+                     ui.game_pid, ui.game_build));
+        return true;
+    };
+
+    const double wall_start = monotonic_ms();
+    const double deadline =
+        args.duration_seconds > 0 ? wall_start + static_cast<double>(args.duration_seconds) * 1000.0 : 0.0;
+    const double period_ms = 1000.0 / args.fps;
+    double next_frame = monotonic_ms();
+    ToggleKey insert_key(VK_INSERT);
+    ToggleKey f8_key(VK_F8);
+
+    log_info(fmt("overlay ...... onz-panel ativo (fps=%.0f, stream-proof=%s; Insert menu; F8 stream-proof; Ctrl+C encerra)",
+                 args.fps, ui.stream_proof ? "on" : "OFF(--capture-visible)"));
 
     while (!g_stop.load()) {
-        const ULONGLONG now = GetTickCount64();
-        if (deadline != 0 && now >= deadline) break;
-        if (!check_process_alive(a.process)) {
-            log_error("ERRO: cs2.exe encerrou durante a sessao");
-            break;
-        }
+        const double mono = monotonic_ms();
+        if (deadline != 0.0 && mono >= deadline) break;
 
-        if (now - last_hwnd_check >= 500 || !IsWindow(game_hwnd)) {
-            last_hwnd_check = now;
-            game_hwnd = find_game_window(a.process.pid());
-        }
-        const bool fg = foreground_pid() == a.process.pid();
-        if (!game_hwnd || !fg) {
-            overlay.show(false);
-            selector.reset();
-            if (!warned_wait && fg == false) {
-                warned_wait = true;
-                log_info("aguardando ... janela do CS2 em primeiro plano para mostrar o overlay");
+        // ---- estado do core (snapshot IPC) ----
+        {
+            const uint64_t sseq = ipc.status_seq();
+            if (sseq != ui.status_seq) {
+                ui.status_seq = sseq;
+                ui.status = ipc.status_copy();
             }
-            std::this_thread::sleep_for(std::chrono::milliseconds(40));
-            continue;
-        }
-        warned_wait = false;
+            const bool now_connected = ipc.connected();
+            if (now_connected != ui.connected) {
+                ui.connected = now_connected;
+                if (now_connected) {
+                    ui.connected_since_ms = mono;
+                    log_info("ipc .......... core online");
+                } else {
+                    log_info("ipc .......... core offline");
+                    refresh_last_session(ui);
+                    eff_tcfg = ui.local_cfg.aim.target;
+                    // ao reconectar, permite recarregar o editor do core se nao havia edicao pendente
+                    if (!ui.editor_dirty) ui.editor_loaded = false;
+                }
+            }
+            ui.ipc_error = ipc.last_error();
+            if (ui.connected && ui.status.is_object() && ui.status.contains("config") && ui.status["config"].is_object()) {
+                if (eff_cfg_seq != ui.status_seq) {
+                    Config scratch;
+                    std::string cerr;
+                    if (config_from_json(ui.status["config"], scratch, cerr)) {
+                        eff_tcfg = scratch.aim.target;
+                    }
+                }
+            } else if (!ui.connected && eff_cfg_seq != ui.status_seq) {
+                eff_tcfg = ui.local_cfg.aim.target;
+            }
+            eff_cfg_seq = ui.status_seq;
 
-        RECT client_rc{};
-        POINT origin{0, 0};
-        GetClientRect(game_hwnd, &client_rc);
-        ClientToScreen(game_hwnd, &origin);
-        const int cw = client_rc.right - client_rc.left;
-        const int ch = client_rc.bottom - client_rc.top;
-        if (cw <= 0 || ch <= 0) {
-            overlay.show(false);
-            std::this_thread::sleep_for(std::chrono::milliseconds(40));
-            continue;
-        }
-        screen_x = origin.x;
-        screen_y = origin.y;
-        width = cw;
-        height = ch;
-        if (!overlay.set_bounds(screen_x, screen_y, width, height)) {
-            log_error("ERRO: falha ao dimensionar overlay");
-            break;
-        }
-        overlay.show(true);
-
-        if (now - last_state_check >= 250) {
-            last_state_check = now;
-            sign_on = read_sign_on_state(reader, off, engine2);
-        }
-
-        const ULONGLONG frame_t0 = GetTickCount64();
-        auto& g = overlay.begin_frame();
-
-        if (sign_on >= 0 && sign_on < kSignOnStateFull) {
-            std::vector<std::string> lines = {
-                "aguardando partida (signOnState=" + std::to_string(sign_on) + ", precisa >= 6)",
-                "entre em partida para desenhar o overlay visual",
-            };
-            draw_panel_hud(g, width, height, fmt("ONZ / CS2 · overlay · build %d", a.meta.build), lines, {});
-            overlay.end_frame();
-            std::this_thread::sleep_for(std::chrono::milliseconds(80));
-            continue;
+            for (const auto& r : ipc.drain_results()) {
+                if (r.tag == "config") {
+                    ui.pending_tag.clear();
+                    ui.pending_seq = 0;
+                    if (r.ok) {
+                        if (r.resp.contains("config") && r.resp["config"].is_object()) ui.editor_cfg = r.resp["config"];
+                        ui.editor_dirty = false;
+                        ui.editor_note = "config aplicada e salva em " + r.resp.value("saved", std::string("config/local.json"));
+                        ui.editor_note_ok = true;
+                        push_toast(ui, mono, true, "config aplicada no core (hot-swap em runtime)");
+                    } else {
+                        ui.editor_note = "falha ao aplicar: " + r.error;
+                        ui.editor_note_ok = false;
+                        push_toast(ui, mono, false, "falha ao aplicar config: " + r.error);
+                    }
+                } else if (r.tag == "panic") {
+                    push_toast(ui, mono, r.ok, r.ok ? "panic ativado no core (botoes soltos)" : ("panic falhou: " + r.error));
+                } else if (r.tag == "rearm") {
+                    push_toast(ui, mono, r.ok, r.ok ? "panic desarmado no core" : ("rearm falhou: " + r.error));
+                } else if (r.tag == "stop") {
+                    push_toast(ui, mono, r.ok, r.ok ? "parada enviada ao core" : ("stop falhou: " + r.error));
+                }
+            }
         }
 
-        std::array<float, 16> matrix{};
-        bool have_matrix = false;
-        if (const auto m = reader.read<std::array<float, 16>>(client + off.global_offset("dwViewMatrix"))) {
-            bool finite = true;
-            for (float v : *m) {
-                if (!std::isfinite(v)) {
-                    finite = false;
+        // ---- anexo read-only ao CS2 (para o ESP) ----
+        const ULONGLONG now = GetTickCount64();
+        if (!att) {
+            if (last_attach_try == 0 || now - last_attach_try >= 2000) {
+                last_attach_try = now;
+                (void)try_attach();
+            }
+            if (!att) {
+                overlay.show(false);
+                std::this_thread::sleep_for(std::chrono::milliseconds(60));
+                continue;
+            }
+            last_attach_try = now;
+        }
+        if (now - last_alive_check >= 500) {
+            last_alive_check = now;
+            if (!check_process_alive(att->process)) {
+                detach_game("cs2.exe encerrou");
+                continue;
+            }
+        }
+        if (now - last_hwnd_check >= 500 || !game_hwnd || !IsWindow(game_hwnd)) {
+            last_hwnd_check = now;
+            game_hwnd = find_game_window(att->process.pid());
+        }
+
+        // ---- teclas globais (overlay): Insert menu / F8 stream-proof ----
+        if (insert_key.tick() && !ImGui::GetIO().WantTextInput) set_menu_open(!ui.menu_open);
+        if (f8_key.tick()) {
+            ui.stream_proof = !ui.stream_proof;
+            push_toast(ui, mono, true, ui.stream_proof ? "stream-proof ON (oculto em capturas)" : "stream-proof OFF (visivel em capturas)");
+        }
+        if (ui.stream_proof != applied_stream_proof) {
+            applied_stream_proof = ui.stream_proof;
+            overlay.set_exclude_from_capture(ui.stream_proof);
+            log_info(fmt("overlay ...... stream-proof %s", ui.stream_proof ? "ON" : "OFF"));
+        }
+
+        // ---- bounds do overlay acompanham a area cliente do CS2 ----
+        bool have_bounds = false;
+        if (game_hwnd && IsWindow(game_hwnd) && !IsIconic(game_hwnd)) {
+            RECT client_rc{};
+            POINT origin{0, 0};
+            GetClientRect(game_hwnd, &client_rc);
+            ClientToScreen(game_hwnd, &origin);
+            const int cw = client_rc.right - client_rc.left;
+            const int ch = client_rc.bottom - client_rc.top;
+            if (cw > 0 && ch > 0) {
+                if (!overlay.set_bounds(origin.x, origin.y, cw, ch)) {
+                    log_error("ERRO: falha ao dimensionar overlay");
                     break;
                 }
-            }
-            if (finite) {
-                matrix = *m;
-                have_matrix = true;
+                width = cw;
+                height = ch;
+                have_bounds = true;
             }
         }
-        QAngle view_angles{};
-        const bool have_angles = read_view_angles(reader, off, client, view_angles);
-        EntitySnapshot snap;
-        const bool have_players = entities.scan_players(snap);
+        const bool game_fg = foreground_pid() == att->process.pid();
+        ui.game_focused = game_fg;
+        ui.fps = fps;
+        if (!have_bounds || (!game_fg && !ui.menu_open)) {
+            overlay.show(false);
+            selector.reset();
+            if (ui.menu_open && !have_bounds) set_menu_open(false);
+            std::this_thread::sleep_for(std::chrono::milliseconds(25));
+            continue;
+        }
+        overlay.show(true);
+        if (focus_pending && ui.menu_open) {
+            overlay.request_focus();
+            focus_pending = false;
+        }
 
-        if (have_matrix && have_angles && have_players) {
-            const PawnEntity* local = snap.local();
-            WeaponState ws;
-            QAngle punch{};
-            bool have_punch = false;
-            if (local) {
-                ws = entities.read_weapon_state(local->pawn);
-                if (const auto p = entities.read_view_punch(local->pawn)) {
-                    punch = *p;
-                    have_punch = true;
+        // ---- leitura do jogo (read-only) ----
+        if (now - last_state_check >= 250) {
+            last_state_check = now;
+            sign_on = read_sign_on_state(*reader, att->offsets, att->engine2.base);
+            ui.sign_on = sign_on;
+        }
+
+        const double frame_t0 = monotonic_ms();
+        ImGui::GetIO().MouseDrawCursor = ui.menu_open;
+        if (!overlay.begin_frame()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            continue;
+        }
+        ImDrawList* bg = ImGui::GetBackgroundDrawList();
+
+        // ---- HUD: linhas do core (comum a todos os estados) ----
+        auto append_core_lines = [&](std::vector<std::pair<std::string, ImU32>>& hud) {
+            if (ui.connected && ui.status.is_object()) {
+                const json& st = ui.status;
+                const json gates = st.contains("gates") && st["gates"].is_object() ? st["gates"] : json::object();
+                json keys = json::object();
+                if (st.contains("keys") && st["keys"].is_object()) keys = st["keys"];
+                const bool panic_on = keys.value("panic_active", false);
+                hud.push_back({fmt("core: online  pid %lu  fase %s  uptime %.0fs", st.value("pid", 0UL),
+                                   st.value("phase", std::string("-")).c_str(), st.value("uptime_s", 0.0)),
+                               hud_ok()});
+                hud.push_back({fmt("gates: disco %s  runtime %s  rede_cliente %s  em partida %s",
+                                   gates.value("disk", false) ? "OK" : "FALHA",
+                                   gates.value("runtime", false) ? "OK" : "FALHA",
+                                   gates.value("net_client_ok", false) ? "OK" : "FALHA",
+                                   gates.value("in_match", false) ? "sim" : "nao"),
+                               (gates.value("disk", false) && gates.value("runtime", false)) ? hud_normal() : hud_err()});
+                hud.push_back({fmt("teclas: mira %s(%s) %s  triggerbot %s(%s) %s  panic %s%s",
+                                   keys.value("aim", std::string("-")).c_str(),
+                                   keys.value("aim_mode", std::string("-")).c_str(),
+                                   keys.value("aim_open", false) ? "[aberta]" : "[fechada]",
+                                   keys.value("triggerbot", std::string("-")).c_str(),
+                                   keys.value("triggerbot_mode", std::string("-")).c_str(),
+                                   keys.value("trigger_open", false) ? "[aberta]" : "[fechada]",
+                                   keys.value("panic", std::string("-")).c_str(), panic_on ? "  [PANIC ATIVO]" : ""),
+                               panic_on ? hud_err() : hud_dim()});
+                if (st.contains("counters") && st["counters"].is_object()) {
+                    const json& c = st["counters"];
+                    const json safety = c.contains("safety") && c["safety"].is_object() ? c["safety"] : json::object();
+                    const json rcs = c.contains("rcs") && c["rcs"].is_object() ? c["rcs"] : json::object();
+                    const json scope = c.contains("scope") && c["scope"].is_object() ? c["scope"] : json::object();
+                    const json trig = c.contains("triggerbot") && c["triggerbot"].is_object() ? c["triggerbot"]
+                                                                                               : json::object();
+                    hud.push_back({fmt("sessao: sends %llu  rcs %llu  scope %llu (manual %llu)  trigger %llu  panic %llu  "
+                                       "override %llu  quedas %llu",
+                                       c.value("sends", 0ULL), rcs.value("sends", 0ULL), scope.value("clicks", 0ULL),
+                                       scope.value("manual_overrides", 0ULL), trig.value("fires", 0ULL),
+                                       safety.value("panic_events", 0ULL), safety.value("override_pauses", 0ULL),
+                                       safety.value("visibility_drops", 0ULL)),
+                                   hud_normal()});
+                }
+            } else {
+                hud.push_back({fmt("core: offline - aguardando onz-core (pipe %s)", args.pipe.c_str()), hud_err()});
+                if (!ui.ipc_error.empty()) hud.push_back({fmt("pipe: %s", ui.ipc_error.c_str()), hud_dim()});
+                if (ui.have_last_session && ui.last_session.is_object()) {
+                    const json& s = ui.last_session;
+                    const json c = s.contains("counters") && s["counters"].is_object() ? s["counters"] : json::object();
+                    const json safety = c.contains("safety") && c["safety"].is_object() ? c["safety"] : json::object();
+                    const json trig = c.contains("triggerbot") && c["triggerbot"].is_object() ? c["triggerbot"]
+                                                                                               : json::object();
+                    hud.push_back({fmt("ultima sessao: modo %s  %.1fs  build %d  sends %llu  trigger %llu  panic %llu",
+                                       s.value("mode", std::string("-")).c_str(), s.value("duration_s", 0.0),
+                                       s.value("build", 0), c.value("sends", 0ULL), trig.value("fires", 0ULL),
+                                       safety.value("panic_events", 0ULL)),
+                                   hud_dim()});
+                    hud.push_back({fmt("fim: %s  (stats em %s)", s.value("ended_at", std::string("-")).c_str(),
+                                       ui.stats_dir.c_str()),
+                                   hud_dim()});
                 }
             }
-            const WeaponClass wc = ws.valid ? weapon_class_from_def_index(ws.def_index) : WeaponClass::Other;
-            if (ws.valid) {
-                last_weapon = fmt("%s (%d)", def_label(ws.def_index, wc), ws.def_index);
+            hud.push_back({fmt("overlay: fps %.0f  menu %s (Insert)  stream-proof %s (F8)  anexo read-only  visibilidade "
+                               "m_bSpottedByMask (aprox.)",
+                               fps, ui.menu_open ? "aberto" : "fechado", ui.stream_proof ? "ON" : "OFF"),
+                           hud_dim()});
+        };
+
+        if (sign_on >= 0 && sign_on < kSignOnStateFull) {
+            if (ui.vis.show_hud) {
+                std::vector<std::pair<std::string, ImU32>> hud;
+                hud.push_back({"aguardando partida (signOnState=" + std::to_string(sign_on) + "; precisa >= 6)",
+                               hud_normal()});
+                hud.push_back({"entre em partida para desenhar o overlay visual", hud_dim()});
+                append_core_lines(hud);
+                draw_hud_box(bg, width, fmt("ONZ / CS2  |  painel  |  build %d", ui.game_build), hud);
+            }
+            last_sign_on_drawn = sign_on;
+        } else {
+            // ---- coleta de dados do jogo ----
+            std::array<float, 16> matrix{};
+            bool have_matrix = false;
+            if (const auto m = reader->read<std::array<float, 16>>(att->client.base + att->offsets.global_offset("dwViewMatrix"))) {
+                bool finite = true;
+                for (float v : *m) {
+                    if (!std::isfinite(v)) {
+                        finite = false;
+                        break;
+                    }
+                }
+                if (finite) {
+                    matrix = *m;
+                    have_matrix = true;
+                }
+            }
+            QAngle view_angles{};
+            const bool have_angles = read_view_angles(*reader, att->offsets, att->client.base, view_angles);
+            EntitySnapshot snap;
+            const bool have_players = entities->scan_players(snap);
+            const PawnEntity* local = have_players ? snap.local() : nullptr;
+
+            bool have_weapon = false;
+            WeaponState ws{};
+            std::string weapon_label = "-";
+            WeaponClass wc = WeaponClass::Other;
+            if (local) {
+                ws = entities->read_weapon_state(local->pawn);
+                have_weapon = ws.valid;
+                if (ws.valid) {
+                    wc = weapon_class_from_def_index(ws.def_index);
+                    weapon_label = fmt("%s (%d)", def_label(ws.def_index, wc), ws.def_index);
+                }
             }
 
             TargetView target_view;
-            if (local && local->alive) {
-                target_view = selector.select(snap, entities, view_angles, matrix, width, height, tcfg, wc,
+            if (local && local->alive && have_matrix && have_angles && have_players) {
+                target_view = selector.select(snap, *entities, view_angles, matrix, width, height, eff_tcfg, wc,
                                               monotonic_ms());
             } else {
                 selector.reset();
             }
 
-            // ---- FOV circle + crosshair ----
-            if (args.show_fov && local && local->has_eye) {
-                const float radius = fov_radius_px(local->eye, view_angles, tcfg.fov_deg, matrix, width, height);
-                if (radius > 2.0f) {
-                    Gdiplus::Pen fov_pen(rgba(255, 75, 46, 120), 1.4f);
-                    fov_pen.SetDashStyle(Gdiplus::DashStyleDash);
-                    const float cx = static_cast<float>(width) * 0.5f;
-                    const float cy = static_cast<float>(height) * 0.5f;
-                    g.DrawEllipse(&fov_pen, cx - radius, cy - radius, radius * 2.0f, radius * 2.0f);
-                }
-            }
-            {
-                const float cx = static_cast<float>(width) * 0.5f;
-                const float cy = static_cast<float>(height) * 0.5f;
-                Gdiplus::Pen cross(rgba(255, 255, 255, 150), 1.0f);
-                g.DrawLine(&cross, cx - 5.0f, cy, cx - 1.5f, cy);
-                g.DrawLine(&cross, cx + 1.5f, cy, cx + 5.0f, cy);
-                g.DrawLine(&cross, cx, cy - 5.0f, cx, cy - 1.5f);
-                g.DrawLine(&cross, cx, cy + 1.5f, cx, cy + 5.0f);
-            }
+            EspFrame ef;
+            ef.width = width;
+            ef.height = height;
+            ef.have_matrix = have_matrix;
+            ef.matrix = matrix;
+            ef.have_angles = have_angles;
+            ef.view_angles = view_angles;
+            ef.have_players = have_players;
+            ef.snap = &snap;
+            ef.entities = entities.get();
+            ef.local = local;
+            ef.have_weapon = have_weapon;
+            ef.weapon = ws;
+            ef.target = &target_view;
+            ef.fov_deg = eff_tcfg.fov_deg;
+            ef.weapon_label = weapon_label;
+            const bool drew = draw_esp(ef, ui.vis);
 
-            // ---- coleta de jogadores para desenhar ----
-            std::vector<RenderedPlayer> draw_list;
-            draw_list.reserve(snap.players.size());
-            for (const auto& p : snap.players) {
-                if (p.is_local || !p.alive || p.health <= 0) continue;
-                const bool ally = local && p.team == local->team;
-                if (ally && !args.show_allies) continue;
-                if (!local && !args.show_allies && !is_playing_team(p.team)) continue;
-
-                RenderedPlayer rp;
-                rp.pawn = &p;
-                rp.ally = ally;
-                rp.visible = p.spotted_by_local;
-                rp.is_target = args.show_target && target_view.valid && target_view.target.entity_index == p.entity_index &&
-                               target_view.target.pawn == p.pawn;
-                if (local && local->has_eye && p.has_origin) {
-                    rp.dist_m = length(p.origin + Vec3{0.0f, 0.0f, 64.0f} - local->eye) * 0.0254f;
-                }
-                if (args.show_skeleton || args.show_box) {
-                    rp.skeleton = entities.read_skeleton(p.pawn, p.scene);
-                    if (rp.skeleton) {
-                        const float cx = static_cast<float>(width);
-                        const float cy = static_cast<float>(height);
-                        for (int b = 0; b < skel::kCount; ++b) {
-                            if (!rp.skeleton->has(b)) continue;
-                            Vec2 sp{};
-                            if (!world_to_screen(matrix, width, height, rp.skeleton->get(b), sp)) continue;
-                            rp.screen[b] = sp;
-                            rp.proj[b] = sp.x > -cx && sp.x < cx * 2.0f && sp.y > -cy && sp.y < cy * 2.0f;
-                        }
-                        float minx = 1e9f, miny = 1e9f, maxx = -1e9f, maxy = -1e9f;
-                        int used = 0;
-                        for (int b = 0; b < skel::kCount; ++b) {
-                            if (!rp.proj[b]) continue;
-                            if (rp.screen[b].x < 0.0f || rp.screen[b].x > cx || rp.screen[b].y < 0.0f ||
-                                rp.screen[b].y > cy) {
-                                continue;
-                            }
-                            minx = std::min(minx, rp.screen[b].x);
-                            miny = std::min(miny, rp.screen[b].y);
-                            maxx = std::max(maxx, rp.screen[b].x);
-                            maxy = std::max(maxy, rp.screen[b].y);
-                            ++used;
-                        }
-                        if (used >= 2 && maxx > minx && maxy > miny) {
-                            const float pad = std::max(3.0f, (maxy - miny) * 0.06f);
-                            rp.min_x = minx - pad;
-                            rp.min_y = miny - pad;
-                            rp.max_x = maxx + pad;
-                            rp.max_y = maxy + pad;
-                            rp.has_box = true;
+            if (ui.vis.show_hud) {
+                std::vector<std::pair<std::string, ImU32>> hud;
+                if (drew) {
+                    int alive_n = 0, enemies_n = 0, vis_enemies = 0, allies_n = 0;
+                    for (const auto& p : snap.players) {
+                        if (!p.alive) continue;
+                        ++alive_n;
+                        if (p.is_local || !local) continue;
+                        if (p.team == local->team) {
+                            ++allies_n;
+                        } else {
+                            ++enemies_n;
+                            if (p.spotted_by_local) ++vis_enemies;
                         }
                     }
-                }
-                draw_list.push_back(std::move(rp));
-            }
-            // aliados primeiro, inimigos depois, alvo por ultimo
-            std::sort(draw_list.begin(), draw_list.end(), [](const RenderedPlayer& a, const RenderedPlayer& b) {
-                const int ka = a.is_target ? 3 : (a.ally ? 1 : 2);
-                const int kb = b.is_target ? 3 : (b.ally ? 1 : 2);
-                return ka < kb;
-            });
-
-            const Gdiplus::Color col_enemy_vis = rgba(255, 84, 56, 255);
-            const Gdiplus::Color col_enemy_wall = rgba(236, 72, 150, 210);
-            const Gdiplus::Color col_ally = rgba(64, 200, 255, 205);
-            const Gdiplus::Color col_target = rgba(255, 222, 70, 255);
-
-            for (const auto& rp : draw_list) {
-                if (!rp.pawn) continue;
-                const PawnEntity& p = *rp.pawn;
-                const Gdiplus::Color base =
-                    rp.ally ? col_ally : (rp.visible ? col_enemy_vis : col_enemy_wall);
-
-                // snapline do centro inferior ate a base da caixa/cabeca
-                if (args.show_snaplines && have_matrix) {
-                    Vec2 dst{static_cast<float>(width) * 0.5f, static_cast<float>(height) * 0.5f};
-                    if (rp.has_box) {
-                        dst = {static_cast<float>(width) * 0.5f, static_cast<float>(height)};
-                        const Vec2 head{0.5f * (rp.min_x + rp.max_x), rp.min_y};
-                        Gdiplus::Pen snap_pen(Gdiplus::Color(static_cast<BYTE>(rp.ally ? 80 : 110), base.GetR(), base.GetG(),
-                                                             base.GetB()),
-                                              1.0f);
-                        g.DrawLine(&snap_pen, dst.x, dst.y, head.x, head.y);
-                    } else if (p.has_eye) {
-                        Vec2 sp{};
-                        if (world_to_screen(matrix, width, height, p.eye, sp)) {
-                            Gdiplus::Pen snap_pen(Gdiplus::Color(70, base.GetR(), base.GetG(), base.GetB()), 1.0f);
-                            g.DrawLine(&snap_pen, static_cast<float>(width) * 0.5f, static_cast<float>(height), sp.x, sp.y);
-                        }
+                    hud.push_back({fmt("cs2 pid %lu  players %d  vivos %d  aliados %d  inimigos %d  visiveis %d/%d  foco %s",
+                                       ui.game_pid, snap.players.size(), alive_n, allies_n, enemies_n, vis_enemies, enemies_n,
+                                       game_fg ? "sim" : "nao"),
+                                   hud_normal()});
+                    if (local) {
+                        hud.push_back({fmt("local: %s hp=%d  arma=%s  scoped=%s  zoom=%d  shots=%d  recoil=%.2f  acc=%.4f",
+                                           team_side_name(local->team), local->health, weapon_label.c_str(),
+                                           ws.is_scoped ? "sim" : "nao", ws.zoom_level, ws.shots_fired,
+                                           ws.recoil_index_float, ws.accuracy_penalty),
+                                       hud_normal()});
+                    } else {
+                        hud.push_back({"local: pawn local nao encontrado no snapshot", hud_dim()});
                     }
-                }
-
-                // esqueleto (ossos)
-                if (args.show_skeleton && rp.skeleton) {
-                    Gdiplus::Pen bone(rgba(base.GetR(), base.GetG(), base.GetB(), rp.visible ? 245 : 200), 2.0f);
-                    if (!rp.visible && !rp.ally) bone.SetDashStyle(Gdiplus::DashStyleDash);
-                    for (const auto& link : skeleton_links()) {
-                        if (!rp.proj[link.a] || !rp.proj[link.b]) continue;
-                        g.DrawLine(&bone, rp.screen[link.a].x, rp.screen[link.a].y, rp.screen[link.b].x,
-                                   rp.screen[link.b].y);
+                    if (target_view.valid) {
+                        const auto& t = target_view.target;
+                        hud.push_back({fmt("alvo: idx=%d %s [%s] hp=%d fov=%.2fdeg dist=%.1fm osso=%s%s %s%s",
+                                           t.entity_index, t.name.c_str(), team_side_name(t.team), t.health, t.fov_deg,
+                                           t.distance * 0.0254f, bone_name(t.bone), t.used_bone ? "" : "(fallback)",
+                                           target_view.stuck ? "[histerese]" : "",
+                                           target_view.grace ? "[graca]" : ""),
+                                       hud_hot()});
+                    } else {
+                        hud.push_back({fmt("alvo: nenhum no FOV (%.1f deg, osso=%s, selecao=%s)", eff_tcfg.fov_deg,
+                                           bone_name(eff_tcfg.bone), target_mode_name(eff_tcfg.mode)),
+                                       hud_dim()});
                     }
-                    if (rp.proj[skel::kHead]) {
-                        Gdiplus::SolidBrush head_brush(rgba(base.GetR(), base.GetG(), base.GetB(), 255));
-                        const float rr = 2.5f;
-                        const auto& hp = rp.screen[skel::kHead];
-                        g.FillEllipse(&head_brush, hp.x - rr, hp.y - rr, rr * 2.0f, rr * 2.0f);
-                    }
-                } else if (p.has_eye && have_matrix) {
-                    // Fallback sem esqueleto: marca a cabeca na tela.
-                    Vec2 sp{};
-                    if (world_to_screen(matrix, width, height, p.eye, sp)) {
-                        Gdiplus::Pen marker(rgba(base.GetR(), base.GetG(), base.GetB(), 220), 2.0f);
-                        g.DrawRectangle(&marker, sp.x - 5.0f, sp.y - 5.0f, 10.0f, 10.0f);
-                    }
-                }
-
-                // caixa + barra de HP + textos
-                if (rp.has_box) {
-                    const float bw = rp.max_x - rp.min_x;
-                    const float bh = rp.max_y - rp.min_y;
-                    if (args.show_box) {
-                        Gdiplus::Pen box(rgba(base.GetR(), base.GetG(), base.GetB(), rp.visible ? 190 : 130), 1.3f);
-                        if (!rp.visible && !rp.ally) box.SetDashStyle(Gdiplus::DashStyleDash);
-                        g.DrawRectangle(&box, rp.min_x, rp.min_y, bw, bh);
-
-                        // barra de HP a esquerda
-                        const float bar_w = 4.0f;
-                        const float bar_x = rp.min_x - 8.0f;
-                        const float bar_top = rp.min_y;
-                        const float bar_h = std::max(18.0f, bh);
-                        Gdiplus::SolidBrush bar_bg(rgba(0, 0, 0, 185));
-                        g.FillRectangle(&bar_bg, bar_x - 1.0f, bar_top - 1.0f, bar_w + 2.0f, bar_h + 2.0f);
-                        const float frac = clampf(static_cast<float>(p.health) / 100.0f, 0.0f, 1.0f);
-                        const Gdiplus::Color hp_col = p.health > 60 ? rgba(96, 224, 128, 255)
-                                                                    : (p.health > 30 ? rgba(250, 210, 70, 255)
-                                                                                     : rgba(255, 86, 74, 255));
-                        Gdiplus::SolidBrush bar_fill(hp_col);
-                        g.FillRectangle(&bar_fill, bar_x, bar_top + bar_h * (1.0f - frac), bar_w, bar_h * frac);
-                    }
-                    if (rp.is_target) {
-                        Gdiplus::Pen tpen(col_target, 2.2f);
-                        const float e = 3.0f;
-                        g.DrawRectangle(&tpen, rp.min_x - e, rp.min_y - e, bw + e * 2.0f, bh + e * 2.0f);
-                    }
-
-                    const std::string side = team_side_name(p.team);
-                    const std::string line1 = fmt("%s [%s] %d", p.name.empty() ? "?" : p.name.c_str(), side.c_str(),
-                                                  p.health);
-                    const float tx = clampf(rp.min_x, 4.0f, std::max(4.0f, static_cast<float>(width) - 170.0f));
-                    const float ty = clampf(rp.min_y - 16.0f, 2.0f, static_cast<float>(height) - 16.0f);
-                    draw_text(g, line1, tx, ty, 12.0f,
-                              rp.is_target ? col_target : rgba(base.GetR(), base.GetG(), base.GetB(), 255), rp.is_target);
-
-                    const WeaponClass pwc = weapon_class_from_def_index(p.weapon_def_index);
-                    const std::string vis = rp.ally ? "ALLY" : (rp.visible ? "VIS" : "WALL");
-                    const std::string line2 = fmt("%.0fm %s %s", rp.dist_m, def_label(p.weapon_def_index, pwc),
-                                                  vis.c_str());
-                    const float ly = clampf(rp.max_y + 3.0f, 2.0f, static_cast<float>(height) - 16.0f);
-                    draw_text(g, line2, tx, ly, 11.0f, rgba(base.GetR(), base.GetG(), base.GetB(), 225));
-                } else if (p.has_origin) {
-                    Vec3 top = p.origin + Vec3{0.0f, 0.0f, 72.0f};
-                    Vec2 sp{};
-                    if (world_to_screen(matrix, width, height, top, sp) && sp.x > -100 && sp.x < width + 100 &&
-                        sp.y > -100 && sp.y < height + 100) {
-                        const std::string label = fmt("%s [%s] %d %s", p.name.empty() ? "?" : p.name.c_str(),
-                                                      team_side_name(p.team), p.health,
-                                                      rp.visible ? "VIS" : "WALL");
-                        draw_text(g, label, sp.x - 60.0f, sp.y - 14.0f, 12.0f, base, rp.is_target);
-                    }
-                }
-            }
-
-            // ---- HUD ----
-            int alive_n = 0, enemies_n = 0, vis_enemies = 0, allies_n = 0;
-            for (const auto& p : snap.players) {
-                if (!p.alive) continue;
-                ++alive_n;
-                if (p.is_local || !local) continue;
-                if (p.team == local->team) {
-                    ++allies_n;
+                    append_core_lines(hud);
+                    draw_hud_box(bg, width, fmt("ONZ / CS2  |  painel  |  build %d", ui.game_build), hud);
                 } else {
-                    ++enemies_n;
-                    if (p.spotted_by_local) ++vis_enemies;
+                    hud.push_back({"leitura falhou/aguardando: view matrix, angulos ou entity list", hud_warn()});
+                    hud.push_back({fmt("signOnState=%d  build %d", sign_on, ui.game_build), hud_dim()});
+                    append_core_lines(hud);
+                    draw_hud_box(bg, width, fmt("ONZ / CS2  |  painel  |  build %d", ui.game_build), hud);
                 }
             }
-            std::vector<std::string> hud;
-            std::vector<Gdiplus::Color> hc;
-            const Gdiplus::Color c_norm(235, 236, 240, 245);
-            const Gdiplus::Color c_dim(180, 190, 198, 208);
-            const Gdiplus::Color c_hot(255, 150, 120, 255);
-            hud.push_back(fmt("pid %lu  fps %.0f  players %d  vivos %d  aliados %d  inimigos %d  visiveis %d/%d",
-                              a.process.pid(), fps, snap.players.size(), alive_n, allies_n, enemies_n, vis_enemies,
-                              enemies_n));
-            hc.push_back(c_norm);
-            if (local) {
-                hud.push_back(fmt("local: %s hp=%d  arma=%s  scoped=%s  shots=%d  recoil=%.2f  acc=%.4f",
-                                  team_side_name(local->team), local->health, last_weapon.c_str(),
-                                  ws.is_scoped ? "sim" : "nao", ws.shots_fired, ws.recoil_index_float,
-                                  ws.accuracy_penalty));
-                hc.push_back(c_norm);
-                hud.push_back(fmt("punch: pitch=%+.2f yaw=%+.2f roll=%+.2f  shots(pawn)=%d  ident=%d  ctrl_idx=%d slot=%d",
-                                  punch.pitch, punch.yaw, punch.roll, local->shots_fired, local->ident_index,
-                                  snap.local_controller_index,
-                                  snap.local_controller_index > 0 ? snap.local_controller_index - 1 : -1));
-                hc.push_back(have_punch ? c_norm : c_dim);
-            } else {
-                hud.push_back("local: pawn local nao encontrado no snapshot");
-                hc.push_back(c_dim);
+            last_sign_on_drawn = sign_on;
+        }
+        (void)last_sign_on_drawn;
+
+        // ---- menu (6 abas) ----
+        if (ui.menu_open) {
+            MenuContext mctx;
+            mctx.now_ms = monotonic_ms();
+            mctx.core_connected = ui.connected;
+            mctx.game_attached = ui.attached;
+            mctx.game_pid = ui.game_pid;
+            mctx.game_build = ui.game_build;
+            mctx.sign_on = sign_on;
+            mctx.game_focused = game_fg;
+            mctx.pipe_name = args.pipe;
+            bool request_close = false;
+            draw_menu(ui, ipc, mctx, &request_close);
+            if (request_close) set_menu_open(false);
+        }
+
+        // ---- toast ----
+        {
+            const double tm = monotonic_ms();
+            if (!ui.toast.text.empty() && tm < ui.toast.expire_ms) {
+                ImDrawList* fg = ImGui::GetForegroundDrawList();
+                const ImVec2 ts = ImGui::CalcTextSize(ui.toast.text.c_str());
+                const float tx = (static_cast<float>(width) - ts.x) * 0.5f;
+                const float ty = static_cast<float>(height) - 60.0f;
+                const ImVec2 p0(tx - 12.0f, ty - 6.0f);
+                const ImVec2 p1(tx + ts.x + 12.0f, ty + ts.y + 8.0f);
+                fg->AddRectFilled(p0, p1, IM_COL32(12, 12, 16, 225), 6.0f);
+                fg->AddRect(p0, p1, ui.toast.ok ? IM_COL32(96, 224, 128, 225) : IM_COL32(255, 86, 74, 235), 6.0f, 0, 1.5f);
+                fg->AddText(ImVec2(tx, ty), ui.toast.ok ? IM_COL32(200, 245, 210, 255) : IM_COL32(255, 190, 180, 255),
+                            ui.toast.text.c_str());
             }
-            if (target_view.valid) {
-                const auto& t = target_view.target;
-                hud.push_back(fmt("alvo: idx=%d %s [%s] hp=%d fov=%.2fdeg dist=%.1fm osso=%s%s %s",
-                                  t.entity_index, t.name.c_str(), team_side_name(t.team), t.health, t.fov_deg,
-                                  t.distance * 0.0254f, bone_name(tcfg.bone), t.used_bone ? "" : "(fallback)",
-                                  target_view.stuck ? "[histerese]" : ""));
-                hc.push_back(c_hot);
-            } else {
-                hud.push_back(fmt("alvo: nenhum no FOV (%.1fdeg, osso=%s, selecao=%s)", tcfg.fov_deg,
-                                  bone_name(tcfg.bone), target_mode_name(tcfg.mode)));
-                hc.push_back(c_dim);
-            }
-            hud.push_back("legenda: vermelho=inimigo VIS  rosa tracejado=WALL/aprox spotted  ciano=aliado  amarelo=alvo");
-            hc.push_back(c_dim);
-            hud.push_back(fmt("overlay=%s  visibilidade=m_bSpottedByMask bit local (aprox S2; raycast real S3)  --help",
-                              args.capture_visible ? "capture-visible" : "stream-proof"));
-            hc.push_back(c_dim);
-            draw_panel_hud(g, width, height, fmt("ONZ / CS2 · overlay · build %d · %s", a.meta.build, kVersion), hud, hc);
-        } else {
-            std::vector<std::string> hud = {"leitura falhou/aguardando: view matrix, angulos ou entity list",
-                                            fmt("signOnState=%d", sign_on)};
-            draw_panel_hud(g, width, height, fmt("ONZ / CS2 · overlay · build %d", a.meta.build), hud, {});
         }
 
         overlay.end_frame();
 
-        const ULONGLONG frame_t1 = GetTickCount64();
-        const double dt = static_cast<double>(std::max<ULONGLONG>(1, frame_t1 - last_frame));
-        fps = fps <= 0.0 ? 1000.0 / dt : fps * 0.9 + (1000.0 / dt) * 0.1;
-        last_frame = frame_t1;
-        const double elapsed = static_cast<double>(frame_t1 - frame_t0);
-        const double remain = period_ms - elapsed;
-        if (remain > 1.0) {
-            std::this_thread::sleep_for(std::chrono::microseconds(static_cast<long long>(remain * 1000.0)));
+        const double frame_t1 = monotonic_ms();
+        const double dt = std::max(1.0, frame_t1 - frame_t0);
+        const double inst = 1000.0 / dt;
+        fps = fps <= 0.0 ? inst : fps * 0.9 + inst * 0.1;
+        ui.fps = fps;
+
+        next_frame += period_ms;
+        const double after = monotonic_ms();
+        if (next_frame > after) {
+            const double remain = next_frame - after;
+            if (remain > 0.05) {
+                std::this_thread::sleep_for(std::chrono::microseconds(static_cast<long long>(remain * 1000.0)));
+            }
+            while (monotonic_ms() < next_frame) std::this_thread::yield();
+        } else if (after - next_frame > period_ms * 4.0) {
+            next_frame = after;
         } else {
             std::this_thread::yield();
         }
     }
 
+    ipc.stop();
     timeEndPeriod(1);
     SetConsoleCtrlHandler(console_ctrl_handler, FALSE);
     overlay.destroy();
+    log_info("painel ....... encerrado");
     return 0;
 }
 

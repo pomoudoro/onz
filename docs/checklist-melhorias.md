@@ -286,3 +286,46 @@ limites completos em [hardening.md](hardening.md).
   `netstat` pontual com hub sem clique; `clean` vale para as superfícies
   auditadas nesta sessão, não é prova de indetectabilidade. A validação ao vivo
   com input físico (item seguinte da fila S2) não foi feita nesta rodada.
+
+---
+
+# Lote S2.1 — onz-panel Dear ImGui/D3D11 + IPC (30/12/2026)
+
+Pedido: Tier A #4 — `onz-panel` completo com Dear ImGui + D3D11, 6 abas
+(AIM/VISUAL/WORLD/CONFIG/AC/INFO), editor de config/presets/hotkeys runtime,
+session stats no HUD, toggle on-air/stream-proof por tecla e IPC named pipe
+`\\.\pipe\onz-core` com o core dono do config. Arquitetura e comandos em
+[docs/panel.md](panel.md); evidências em [validation.md](validation.md).
+
+| # | Item | Estado | Onde | Verificação |
+|---|---|---|---|---|
+| 1 | Overlay Dear ImGui v1.93.1 + D3D11 (layered topmost, click-through, alpha por pixel) | feito | `src/panel/overlay.{hpp,cpp}`, `third_party/imgui/` | build exit 0; overlay ao vivo em tela 1920×1080 (`panel-s21-overlay.png`); `WDA_EXCLUDEFROMCAPTURE` dinâmico (F8) |
+| 2 | Menu com 6 abas + tema ONZ (Insert abre/fecha, janela interativa) | feito | `src/panel/menu.cpp`, `menu.hpp`, `menu_helpers.hpp` | capturas `panel-s21-{aim,visual,world,config,ac,info}.png`; foco via `AttachThreadInput`; retorno ao CS2 e z-order reafirmado |
+| 3 | Aba CONFIG: editor validado, presets, reset v5, hotkeys, mouse/stats, Panic/Rearmar/Parar core | feito | `src/panel/menu_config.cpp` | clique sintético em preset `streamer` → hot-swap no core (fov 6.5/tau 40.0), toast e disco atualizado; validações espelhadas do core |
+| 4 | IPC named pipe JSON (`\\.\pipe\onz-core`), core dono do config, hot-swap, status ~200 ms, reconexão | feito | `src/core/ipc/ipc.{hpp,cpp}`, `src/panel/panel_ipc.{hpp,cpp}`, `src/core/main.cpp` | IPC real com CS2 em partida: ping/status/get/set válido→aplicado+persistido+log hot-swap; rejeições sem tocar disco; preset/reset/reconexão/panic/rearm/stop com stats |
+| 5 | HUD com stats da sessão, ESP (caixas/HP/esqueleto/snaplines/labels/FOV/crosshair) e aba VISUAL runtime | feito | `src/panel/esp.{hpp,cpp}`, `main.cpp`, `panel_state.hpp` | HUD online/pid/uptime/gates/teclas/sessão/fps/stream-proof; cores por visibilidade/aliado/alvo; flags `--no-*`/`--all` |
+| 6 | Toggle on-air/stream-proof (F8 + VISUAL), fallback offline e aba AC/INFO | feito | `overlay.cpp`, `menu.cpp`, `menu_info.cpp`, `main.cpp` | log `overlay ...... stream-proof ON/OFF`; fallback `stats/last-session.json`; AC com gates/checks/hardening; INFO com produto/sessão/caminhos |
+| 7 | Config JSON exportado/testado + testes IPC C++ | feito | `src/core/config/config.{hpp,cpp}`, `tests/core_tests.cpp`, `CMakeLists.txt` | `ctest` 1/1; `onz_tests` 8 grupos PASS (`keys, config, humanizer, override, bones, target, scope, ipc`) |
+| 8 | Hardening estático + pacote assinado + instalação/sobre-instalação | feito | `tools/hardening_audit.py`, `dist/ONZ-Setup-0.2.0.exe`, `docs/panel.md` | `--static-only` **clean** (51 arquivos, core/panel 0 URLs/imports proibidos); instalador 5 838 274 B sha256 `6BD5A1AF…`; temp install 15 arquivos, `--verify --soak 1` 7/7 PASS, dry-run 250 ticks; sobre-instalação preservou `local.json`/`last-session.json` |
+
+## Notas do lote S2.1
+
+- **Core dono do config:** o painel nunca grava config por conta própria com o
+  core conectado; envia `set_config`/`apply_preset`/`reset_config` pelo pipe e
+  o core valida (`parse_key_bindings` + `config_from_json`), grava no caminho de
+  escrita e aplica no loop no próximo tick (log `config ....... atualizado em
+  runtime via painel`). Offline, o painel só lê o config local e desabilita
+  aplicar/presets com mensagem clara.
+- **Dois bugs de janela achados e corrigidos na validação real:** o
+  `SetForegroundWindow` sozinho não vencia o foreground lock sobre o CS2
+  (`AttachThreadInput` resolveu); e, ao fechar o menu, o CS2 (também topmost)
+  subia por cima do overlay — `show(true)` agora reafirma `HWND_TOPMOST` com
+  `SWP_NOACTIVATE` a cada frame visível.
+- **WORLD:** a aba existe no layout com os dados reais que o core já publica
+  (fase/local/alvo) e o escopo do S2.2; nenhum dado ou botão é simulado.
+  Bomb timer/defuse, granadas, inventário e economia continuam no S2.2.
+- **Limites:** validação de UI usou input sintético (Insert/clique/F8) apenas
+  como smoke; a sessão ao vivo com mouse/teclado físicos (Tier S #2) segue
+  pendente. `local.json` instalado continua v4 em disco (migra em memória).
+  Release pública/updater ponta a ponta continuam bloqueados pelo repo privado
+  sem release.

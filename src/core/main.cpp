@@ -6,6 +6,7 @@
 #include "core/gate/gate.hpp"
 #include "core/human/human.hpp"
 #include "core/input/keys.hpp"
+#include "core/ipc/ipc.hpp"
 #include "core/mem/mem.hpp"
 #include "core/offsets/offsets.hpp"
 #include "core/proc/proc.hpp"
@@ -25,6 +26,7 @@
 #include <cwchar>
 #include <exception>
 #include <filesystem>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <thread>
@@ -60,6 +62,7 @@ struct Args {
     bool json = false;
     std::string stop_event;  // evento nomeado (hub) que solicita parada graciosa
     std::string preset;      // --preset <nome|arquivo> aplica config/presets/<nome>.json
+    std::string pipe;        // --pipe <nome> named pipe do IPC (default \\.\pipe\onz-core)
 };
 
 void print_banner() {
@@ -90,6 +93,7 @@ void print_usage() {
     log_line("  --seed <n>          seed da sessao (default: aleatoria por sessao)");
     log_line("  --soak <segundos>   no --verify, mantem leitura estavel por N segundos (passo 7)");
     log_line("  --stop-event <nome> evento Win32 que encerra --run com release de botoes (usado pelo hub)");
+    log_line("  --pipe <nome>       named pipe do IPC com o painel (default: \\\\.\\pipe\\onz-core)");
     log_line("  --json              (--verify/--stats) imprime o resultado tambem em JSON");
     log_line("");
     log_line("Contrato: PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION + ReadProcessMemory. Sem escrita.");
@@ -144,6 +148,8 @@ bool parse_args(int argc, wchar_t** argv, Args& args, std::string& err) {
             args.seed = v;
         } else if (arg == "--stop-event" && i + 1 < argc) {
             args.stop_event = narrow(argv[++i]);
+        } else if (arg == "--pipe" && i + 1 < argc) {
+            args.pipe = narrow(argv[++i]);
         } else if (arg == "--json") {
             args.json = true;
         } else {
@@ -531,12 +537,15 @@ int cmd_run(const Args& args, bool live) {
         return 1;
     }
     KeyBindings bindings;
-    if (live) {
+    {
         std::string kerr;
         if (!parse_key_bindings(cfg.keys.aim, cfg.keys.aim_mode, cfg.keys.triggerbot, cfg.keys.triggerbot_mode,
                                 cfg.keys.panic, bindings, kerr)) {
-            log_error("ERRO: keybinds invalidas no config: " + kerr);
-            return 1;
+            if (live) {
+                log_error("ERRO: keybinds invalidas no config: " + kerr);
+                return 1;
+            }
+            bindings = KeyBindings{};
         }
     }
 
@@ -558,8 +567,8 @@ int cmd_run(const Args& args, bool live) {
         return 1;
     }
 
-    const TargetConfig tcfg = cfg.aim.target;
-    const MouseSensitivity sens = effective_sensitivity(cfg.mouse);
+    TargetConfig tcfg = cfg.aim.target;
+    MouseSensitivity sens = effective_sensitivity(cfg.mouse);
     if (!sens.valid()) {
         log_error("ERRO: sensibilidade invalida no config");
         return 1;
@@ -634,8 +643,115 @@ int cmd_run(const Args& args, bool live) {
             log_warn(fmt("aviso ........ evento de parada nao encontrado: %s", args.stop_event.c_str()));
         }
     }
+
+    // ---- IPC painel <-> core: named pipe, core dono do config ----
+    struct IpcShared {
+        std::mutex mu;
+        nlohmann::json status = nlohmann::json::object();
+        bool have_pending_config = false;
+        Config pending_config;
+        bool panic_requested = false;
+        bool rearm_requested = false;
+    };
+    IpcShared ipc_shared;
+    std::atomic<bool> ipc_stop{false};
+    std::filesystem::path stats_dir = resolve_stats_dir(cfg_path, std::filesystem::current_path(), cfg);
+    const auto cfg_write_path = resolve_write_config_path(exe_dir(), std::filesystem::current_path(), args.config_path);
+    auto handle_ipc = [&](const nlohmann::json& req) -> nlohmann::json {
+        using nlohmann::json;
+        const std::string cmd = req.value("cmd", std::string());
+        if (cmd == "ping") {
+            return {{"ok", true}, {"pong", true}, {"product", "onz-core"}, {"version", kVersion}};
+        }
+        if (cmd == "status") {
+            std::lock_guard<std::mutex> lk(ipc_shared.mu);
+            json s = ipc_shared.status.is_object() ? ipc_shared.status : json::object();
+            s["ok"] = true;
+            return s;
+        }
+        if (cmd == "get_config") {
+            std::lock_guard<std::mutex> lk(ipc_shared.mu);
+            json c = ipc_shared.status.is_object() ? ipc_shared.status.value("config", json::object())
+                                                   : json::object();
+            return {{"ok", true}, {"config", c}};
+        }
+        if (cmd == "set_config" || cmd == "apply_preset" || cmd == "reset_config") {
+            Config next;
+            std::string cerr;
+            if (cmd == "reset_config") {
+                next = make_default_config();
+            } else if (cmd == "apply_preset") {
+                const std::string name = req.value("name", std::string());
+                const auto preset_path = resolve_preset_path(exe_dir(), std::filesystem::current_path(), name);
+                if (preset_path.empty()) return {{"ok", false}, {"error", "preset nao encontrado: " + name}};
+                if (!load_config(preset_path, next, cerr)) return {{"ok", false}, {"error", cerr}};
+            } else {
+                if (!req.contains("config") || !req["config"].is_object()) {
+                    return {{"ok", false}, {"error", "campo config ausente"}};
+                }
+                const json& jcfg = req["config"];
+                if (jcfg.contains("keys") && jcfg["keys"].is_object()) {
+                    const auto& k = jcfg["keys"];
+                    KeyBindings kb;
+                    std::string kerr;
+                    if (!parse_key_bindings(k.value("aim", std::string("xbutton2")),
+                                            k.value("aim_mode", std::string("hold")),
+                                            k.value("triggerbot", std::string("xbutton1")),
+                                            k.value("triggerbot_mode", std::string("hold")),
+                                            k.value("panic", std::string("end")), kb, kerr)) {
+                        return {{"ok", false}, {"error", "keybinds invalidas: " + kerr}};
+                    }
+                }
+                if (!config_from_json(jcfg, next, cerr)) return {{"ok", false}, {"error", cerr}};
+            }
+            if (cmd != "set_config") {
+                KeyBindings kb;
+                std::string kerr;
+                if (!parse_key_bindings(next.keys.aim, next.keys.aim_mode, next.keys.triggerbot,
+                                        next.keys.triggerbot_mode, next.keys.panic, kb, kerr)) {
+                    return {{"ok", false}, {"error", "keybinds invalidas: " + kerr}};
+                }
+            }
+            if (!save_config(cfg_write_path, next, cerr)) return {{"ok", false}, {"error", cerr}};
+            json applied = config_to_json(next);
+            {
+                std::lock_guard<std::mutex> lk(ipc_shared.mu);
+                ipc_shared.pending_config = next;
+                ipc_shared.have_pending_config = true;
+                if (ipc_shared.status.is_object()) ipc_shared.status["config"] = applied;
+            }
+            return {{"ok", true},
+                    {"saved", narrow(cfg_write_path.wstring())},
+                    {"config", applied},
+                    {"applied", true}};
+        }
+        if (cmd == "panic") {
+            std::lock_guard<std::mutex> lk(ipc_shared.mu);
+            ipc_shared.panic_requested = true;
+            return {{"ok", true}, {"panic", true}};
+        }
+        if (cmd == "rearm") {
+            std::lock_guard<std::mutex> lk(ipc_shared.mu);
+            ipc_shared.rearm_requested = true;
+            return {{"ok", true}, {"panic", false}};
+        }
+        if (cmd == "stop") {
+            ipc_stop.store(true);
+            return {{"ok", true}, {"stopping", true}};
+        }
+        return {{"ok", false}, {"error", "comando desconhecido: " + cmd}};
+    };
+    CoreIpcServer ipc_server;
+    std::string ipc_err;
+    const std::wstring pipe_name = normalize_pipe_name(args.pipe);
+    if (ipc_server.start(pipe_name, handle_ipc, &ipc_err)) {
+        log_info(fmt("ipc .......... %s (painel onz-panel conecta; config gravado em %s)",
+                     narrow(pipe_name).c_str(), narrow(cfg_write_path.wstring()).c_str()));
+    } else {
+        log_warn("ipc .......... falhou ao iniciar: " + ipc_err);
+    }
     auto stop_requested = [&]() {
-        return g_stop.load() ||
+        return g_stop.load() || ipc_stop.load() ||
                (stop_event != nullptr && WaitForSingleObject(stop_event, 0) == WAIT_OBJECT_0);
     };
     const double wall_start = monotonic_ms();
@@ -643,8 +759,72 @@ int cmd_run(const Args& args, bool live) {
                                 ? wall_start + static_cast<double>(args.duration_seconds) * 1000.0
                                 : 0.0;
 
+    double status_last_pub = 0.0;
+    std::string status_phase = "starting";
+    nlohmann::json status_target = nullptr;
+    nlohmann::json status_local = nullptr;
+    KeyFrame status_kf;
+    bool status_focused = false;
+    int status_sign_on = -1;
+    auto publish_ipc_status = [&](bool force) {
+        const double now_ms = monotonic_ms();
+        if (!force && now_ms - status_last_pub < 200.0) return;
+        status_last_pub = now_ms;
+        using nlohmann::json;
+        json s = {
+            {"product", "onz-core"},
+            {"version", kVersion},
+            {"mode", mode},
+            {"phase", status_phase},
+            {"pid", static_cast<unsigned long>(GetCurrentProcessId())},
+            {"game_pid", static_cast<unsigned long>(a.process.pid())},
+            {"build", a.meta.build},
+            {"patch_version", a.meta.patch_version},
+            {"dw_build_number", a.meta.dw_build_number},
+            {"offsets_root", narrow(a.offsets_root.wstring())},
+            {"config_path", narrow(cfg_path.wstring())},
+            {"stats_dir", narrow(stats_dir.wstring())},
+            {"uptime_s", (now_ms - wall_start) / 1000.0},
+            {"disk_ok", a.disk.ok},
+            {"runtime_ok", a.runtime.build_ok && a.runtime.net_client_ok},
+            {"focused", status_focused},
+            {"sign_on_state", status_sign_on},
+            {"gates",
+             {{"disk", a.disk.ok},
+              {"runtime", a.runtime.build_ok},
+              {"build_in_memory", a.runtime.build_in_memory},
+              {"net_client_ok", a.runtime.net_client_ok},
+              {"in_match", status_sign_on >= kSignOnStateFull}}},
+            {"keys",
+             {{"aim", bindings.aim.name()},
+              {"aim_mode", key_mode_name(bindings.aim.mode)},
+              {"triggerbot", bindings.triggerbot.name()},
+              {"triggerbot_mode", key_mode_name(bindings.triggerbot.mode)},
+              {"panic", bindings.panic.name()},
+              {"aim_open", status_kf.aim},
+              {"trigger_open", status_kf.trigger},
+              {"panic_active", keygate.panic_active()}}},
+            {"target", status_target},
+            {"local", status_local},
+            {"counters", counters_to_json(report.counters)},
+            {"disk_checks", json::array()},
+            {"runtime_checks", json::array()},
+            {"config", config_to_json(cfg)}};
+        for (const auto& c : a.disk.checks) {
+            s["disk_checks"].push_back({{"name", c.name}, {"ok", c.ok}, {"detail", c.detail}});
+        }
+        for (const auto& c : a.runtime.checks) {
+            s["runtime_checks"].push_back({{"name", c.name}, {"ok", c.ok}, {"detail", c.detail}});
+        }
+        std::lock_guard<std::mutex> lk(ipc_shared.mu);
+        ipc_shared.status = std::move(s);
+    };
+
     // Espera a partida (signOnState FULL) se necessario, respeitando o deadline.
     int state = read_sign_on_state(reader, off, engine2);
+    status_sign_on = state;
+    status_phase = state >= kSignOnStateFull ? "running" : "waiting_match";
+    publish_ipc_status(true);
     if (state < kSignOnStateFull) {
         log_info(fmt("aguardando ... signOnState=%d (precisa >= %d/em partida)", state, kSignOnStateFull));
         const double wait_start = monotonic_ms();
@@ -652,18 +832,25 @@ int cmd_run(const Args& args, bool live) {
         while (!stop_requested() && (deadline == 0.0 || monotonic_ms() < deadline) &&
                check_process_alive(a.process)) {
             state = read_sign_on_state(reader, off, engine2);
+            status_sign_on = state;
+            publish_ipc_status(false);
             if (state >= kSignOnStateFull) break;
             if (monotonic_ms() >= wait_limit) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     }
     if (state < kSignOnStateFull) {
+        status_phase = "fora_de_partida";
+        publish_ipc_status(true);
+        ipc_server.stop();
         if (stop_event) CloseHandle(stop_event);
         timeEndPeriod(1);
         SetConsoleCtrlHandler(console_ctrl_handler, FALSE);
         log_error(fmt("ERRO: fora de partida (signOnState=%d); entre em partida para %s", state, mode.c_str()));
         return 1;
     }
+    status_phase = "running";
+    publish_ipc_status(true);
 
     int width = 0, height = 0;
     const auto refresh_dims = [&]() {
@@ -676,7 +863,7 @@ int cmd_run(const Args& args, bool live) {
         height = 1080;
     }
 
-    const double period_ms = 1000.0 / static_cast<double>(cfg.aim.tick_hz);
+    double period_ms = 1000.0 / static_cast<double>(cfg.aim.tick_hz);
     double next_tick = monotonic_ms();
     std::array<float, 16> matrix{};
     bool have_matrix = false;
@@ -728,9 +915,11 @@ int cmd_run(const Args& args, bool live) {
             }
 
             const bool focused = is_pid_foreground(a.process.pid());
+            status_focused = focused;
             KeyFrame kf;
             if (live) {
                 kf = poll_keys(bindings, keygate);
+                status_kf = kf;
                 if (!focused && prev_focused) {
                     if (!human.idle()) {
                         (void)human.abort(now, AbortReason::FocusLost);
@@ -760,6 +949,86 @@ int cmd_run(const Args& args, bool live) {
                     } else {
                         log_info("panic ........ desativado: pressione a tecla de mira/triggerbot para rearmar");
                     }
+                }
+            } else {
+                status_kf = kf;
+            }
+
+            // IPC: aplica config pendente / panic / rearm pedidos pelo painel.
+            {
+                Config next_cfg;
+                bool have_next = false;
+                bool do_panic = false;
+                bool do_rearm = false;
+                {
+                    std::lock_guard<std::mutex> lk(ipc_shared.mu);
+                    if (ipc_shared.have_pending_config) {
+                        next_cfg = ipc_shared.pending_config;
+                        ipc_shared.have_pending_config = false;
+                        have_next = true;
+                    }
+                    if (ipc_shared.panic_requested) {
+                        ipc_shared.panic_requested = false;
+                        do_panic = true;
+                    }
+                    if (ipc_shared.rearm_requested) {
+                        ipc_shared.rearm_requested = false;
+                        do_rearm = true;
+                    }
+                }
+                if (do_panic && live) {
+                    keygate.set_panic(true);
+                    status_kf.panic = true;
+                    ++report.counters.panic_events;
+                    (void)human.abort(now, AbortReason::Panic);
+                    lead.reset();
+                    override_det.reset();
+                    sent_yaw_deg = 0.0f;
+                    sent_pitch_deg = 0.0f;
+                    if (mouse.any_down() || scope.right_down() || trigger.holding()) release_buttons(now);
+                    log_warn("panic ........ ativado pelo painel: mira/triggerbot desarmados e botoes soltos");
+                }
+                if (do_rearm && live) {
+                    keygate.set_panic(false);
+                    status_kf.panic = false;
+                    log_info("panic ........ desarmado pelo painel (aperte a tecla de mira/triggerbot para rearmar)");
+                }
+                if (have_next) {
+                    cfg = next_cfg;
+                    tcfg = cfg.aim.target;
+                    const MouseSensitivity new_sens = effective_sensitivity(cfg.mouse);
+                    if (new_sens.valid()) sens = new_sens;
+                    period_ms = 1000.0 / static_cast<double>(cfg.aim.tick_hz);
+                    if (live) {
+                        KeyBindings new_b;
+                        std::string kerr;
+                        if (parse_key_bindings(cfg.keys.aim, cfg.keys.aim_mode, cfg.keys.triggerbot,
+                                               cfg.keys.triggerbot_mode, cfg.keys.panic, new_b, kerr)) {
+                            bindings = new_b;
+                            const bool was_panic = keygate.panic_active();
+                            keygate.reset();
+                            keygate.set_panic(was_panic);
+                        }
+                    }
+                    human.reconfigure(cfg.humanizer);
+                    override_det.configure(cfg.humanizer);
+                    stats_dir = resolve_stats_dir(cfg_path, std::filesystem::current_path(), cfg);
+                    report.fov_limit_deg = cfg.aim.target.fov_deg;
+                    report.bone = cfg.aim.target.bone;
+                    report.target_mode = target_mode_name(cfg.aim.target.mode);
+                    report.rcs_enabled = cfg.rcs.enabled;
+                    report.rcs_strength = cfg.rcs.strength;
+                    report.scope_mode = scope_mode_name(cfg.scope.mode);
+                    report.triggerbot_enabled = cfg.triggerbot.enabled;
+                    report.visible_only = cfg.aim.target.visible_only;
+                    report.bone_mix = cfg.aim.target.bone_mix_enabled;
+                    report.lock_stop_only = cfg.humanizer.lock_stop_only;
+                    report.override_enabled = cfg.humanizer.override_enabled;
+                    report.respect_manual = cfg.scope.respect_manual;
+                    log_info(fmt("config ....... atualizado em runtime via painel (fov=%.1fdeg osso=%s tick=%.0fHz rcs=%s scope=%s triggerbot=%s)",
+                                 cfg.aim.target.fov_deg, bone_name(cfg.aim.target.bone), cfg.aim.tick_hz,
+                                 cfg.rcs.enabled ? "sim" : "nao", scope_mode_name(cfg.scope.mode),
+                                 cfg.triggerbot.enabled ? "sim" : "nao"));
                 }
             }
 
@@ -913,6 +1182,41 @@ int cmd_run(const Args& args, bool live) {
 
                 const TargetView view =
                     selector.select(snap, entities, aim_view, matrix, width, height, tcfg, wc, now);
+                status_target =
+                    view.valid
+                        ? nlohmann::json{{"valid", true},
+                                         {"entity_index", view.target.entity_index},
+                                         {"name", view.target.name},
+                                         {"team", static_cast<int>(view.target.team)},
+                                         {"team_name", team_side_name(view.target.team)},
+                                         {"health", view.target.health},
+                                         {"fov", view.target.fov_deg},
+                                         {"dist_m", view.target.distance * 0.0254f},
+                                         {"bone", bone_name(view.target.bone)},
+                                         {"used_bone", view.target.used_bone},
+                                         {"visible", view.target.visible},
+                                         {"stuck", view.stuck},
+                                         {"grace", view.grace}}
+                        : nlohmann::json(nullptr);
+                if (local) {
+                    status_local =
+                        nlohmann::json{{"health", local->health},
+                                       {"alive", local->alive},
+                                       {"team_name", team_side_name(local->team)},
+                                       {"weapon", weapon_final},
+                                       {"def_index", ws.valid ? ws.def_index : 0},
+                                       {"scoped", ws.is_scoped},
+                                       {"zoom_level", ws.zoom_level},
+                                       {"shots_fired", ws.shots_fired},
+                                       {"recoil_index", ws.recoil_index_float},
+                                       {"accuracy_penalty", ws.accuracy_penalty},
+                                       {"punch", punch ? nlohmann::json{{"pitch", punch->pitch},
+                                                                         {"yaw", punch->yaw},
+                                                                         {"roll", punch->roll}}
+                                                        : nlohmann::json(nullptr)}};
+                } else {
+                    status_local = nullptr;
+                }
                 if (view.unseen_skipped > 0) {
                     report.counters.visibility_denials += static_cast<uint64_t>(view.unseen_skipped);
                 }
@@ -1097,6 +1401,7 @@ int cmd_run(const Args& args, bool live) {
             }
 
         sleep_tick:
+            publish_ipc_status(false);
             next_tick += period_ms;
             const double time_now = monotonic_ms();
             if (next_tick > time_now) {
@@ -1123,6 +1428,8 @@ int cmd_run(const Args& args, bool live) {
     if (live) {
         if (stop_event != nullptr && WaitForSingleObject(stop_event, 0) == WAIT_OBJECT_0) {
             log_info("parada ........ solicitada pelo hub; soltando botoes");
+        } else if (ipc_stop.load()) {
+            log_info("parada ........ solicitada pelo painel; soltando botoes");
         }
         release_buttons(monotonic_ms());
     }
@@ -1138,7 +1445,10 @@ int cmd_run(const Args& args, bool live) {
     report.duration_s = static_cast<double>(wall_end - wall_start) / 1000.0;
     report.weapon_final = weapon_final;
 
-    const auto stats_dir = resolve_stats_dir(cfg_path, std::filesystem::current_path(), cfg);
+    status_phase = "ended";
+    status_target = nullptr;
+    publish_ipc_status(true);
+    ipc_server.stop();
     std::string stats_err;
     const auto last_path = write_session_stats(stats_dir, report, stats_err);
     log_info("");
