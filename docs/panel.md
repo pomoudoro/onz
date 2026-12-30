@@ -64,8 +64,8 @@ As teclas de mira/triggerbot/panic continuam sendo lidas e aplicadas pelo core
 | Aba | Conteúdo |
 |---|---|
 | **AIM** | Mira (FOV, seleção de alvo, osso, histerese/margem, troca por distância/HP, ignorar aliados, somente visíveis + graça, distância máxima, mix de ossos, tick, lead), Humanizador base v5 (reação, ease, jitter, overshoot, stop radius, miss, tempos, tau, jitter de duração, arco, lock stop-only, graça de alvo perdido, override acumulado 2,5°/80 ms/pausa 300 ms, seed), Humanizador por arma (`ak/m4/awp/ssg/pistol/deagle` + copiar da base), RCS (força, cauda, armas), Scope (modo, zoom, cooldown, hold/release, manual), Triggerbot (enabled, delay, hold, cooldown, distância, hitchance, `defer_when_user_firing`) |
-| **VISUAL** | Stream-proof (F8), círculo de FOV, crosshair, caixas, barra de HP, esqueleto, snaplines, textos, destaque do alvo, aliados, HUD, marca-d'água e legenda de cores. Preferências runtime-only (não vão para o config do core) |
-| **WORLD** | Reservado ao layout das 6 abas. Hoje mostra apenas dados reais publicados pelo core (fase/signOnState, local, alvo) e o escopo do S2.2; **nada é simulado** |
+| **VISUAL** | Stream-proof (F8), círculo de FOV, crosshair, caixas (estilo contorno/cantos/preenchida + cor personalizada), barra de HP, **armadura**, esqueleto, snaplines, textos, destaque do alvo, aliados, **ocultar dormant**, **distância máxima**, HUD, marca-d'água e legenda de cores. Preferências runtime-only (não vão para o config do core) |
+| **WORLD** | Dados reais de `C_CSGameRules` (freeze/round_time/game_phase/bomb target/planted/dropped/win), **C4** (`dwPlantedC4`: estado, site A/B, timer `m_flC4Blow - curtime`, defuse `m_flDefuseCountDown - curtime`, flags `cannot_be_defused`/`c4_activated`/`ten_sec_warning`/dormant, defuser), **granadas** (itens no chão e projéteis por `m_designerName`, live/detonate/bounces/thrower/smoke), **armas no chão** (`weapon_*` com `m_hOwnerEntity` inválido, label/def_index), origem em `m_vecAbsOrigin`, e sessão (fase/local/alvo). Lê do bloco `world` do IPC do core ou, sem ele, direto do CS2 (read-only). Toggles WORLD no overlay são runtime-only |
 | **CONFIG** | Editor sincronizado com o core (fonte de verdade quando conectado; fallback offline em leitura). **Aplicar e salvar (core)** valida keybinds (`parse_key_bindings`) e config (`config_from_json`) antes de enviar `set_config`; **Descartar alterações**; presets `casual/pro/streamer/rage` (`apply_preset`); **Resetar defaults (v5)** (`reset_config`); hotkeys (aim/triggerbot/panic + modos); mouse/sensibilidade (sensibilidade CS, `m_yaw`, `m_pitch`); stats dir; atalhos de sessão (Panic, Rearmar, Parar core) |
 | **AC** | Contrato read-only, gates reportados pelo core (disco/runtime/`dwNetworkGameClient`/em partida) com checks de disco/runtime, hardening S2.4 (resumo do scanner/auditoria), escopo B1 (roda só com build 27459479 e gates OK; não roda em FACEIT/GC 2.0) |
 | **INFO** | Produto (`ONZ / CS2 - de primeira.`, versão, build alvo), sessão (pids, pipe, fase, uptime, anexo local, overlay fps/stream-proof/menu), caminhos (offsets, config, stats) e resumo de `stats/last-session.json` |
@@ -108,20 +108,34 @@ aplicar/presetar.
   `config_path`, `stats_dir`, `uptime_s`, `disk_ok`, `runtime_ok`, `focused`,
   `sign_on_state`, `gates{disk,runtime,build_in_memory,net_client_ok,in_match}`,
   `keys{aim,aim_mode,triggerbot,triggerbot_mode,panic,aim_open,trigger_open,panic_active}`,
-  `target`, `local`, `counters`, `disk_checks`, `runtime_checks`, `config` (v5).
+  `target`, `local` (inclui `armor`/`has_armor`/`dormant`), `world` (curtime,
+  `rules`, `c4`, `grenades[]`, `ground_weapons[]`, `counts`, `entities_scanned`;
+  varrido a cada 200 ms quando os offsets WORLD existem), `counters`,
+  `disk_checks`, `runtime_checks`, `config` (v5).
 
 ## Desenho: HUD e ESP
 
 - **HUD** (canto superior esquerdo, dentro do overlay): marca `ONZ / CS2 | painel |
   build`, estado do CS2 (pid/vivos/aliados/inimigos/visíveis/foco), local
-  (HP/arma/def/scope/zoom/shots/RCS/accuracy), alvo selecionado, status do core
-  (online/offline, pid, fase, uptime, gates, teclas, sessão, overlay fps, menu,
-  stream-proof), última sessão e toasts de ação.
-- **ESP:** caixas com barra de HP, esqueleto, snaplines, textos (nome/time/HP,
-  arma/def, distância, visibilidade), círculo de FOV tracejado e crosshair.
-  Cores: vermelho sólido = inimigo visível (`m_bSpottedByMask`); rosa tracejado =
-  sem visibilidade confirmada; ciano = aliado; amarelo = alvo do seletor. A
-  visibilidade continua aproximada por `m_bSpottedByMask` (raycast real é S3).
+  (HP/armadura/arma/def/scope/zoom/shots/RCS/accuracy), linha `world:` (C4
+  estado/site/timer/defuse ou contagem de granadas/armas/entidades), alvo
+  selecionado, status do core (online/offline, pid, fase, uptime, gates, teclas,
+  sessão, overlay fps, menu, stream-proof), última sessão e toasts de ação.
+- **ESP:** caixas com barra de HP e **barra de armadura** (3 estilos: contorno,
+  cantos ou preenchida + contorno; cor personalizada opcional para inimigos),
+  esqueleto, snaplines, textos (nome/time/HP/armadura, arma/def, distância,
+  visibilidade), círculo de FOV tracejado e crosshair. **Skip dormant** e
+  **distância máxima** filtram jogadores e marcadores WORLD. Cores: vermelho
+  sólido = inimigo visível (`m_bSpottedByMask`); rosa tracejado = sem
+  visibilidade confirmada; ciano = aliado; amarelo = alvo do seletor; azul =
+  armadura. A visibilidade continua aproximada por `m_bSpottedByMask` (raycast
+  real é S3).
+- **WORLD no overlay:** marcador de C4 (losango + site/estado/timer/defuse),
+  **HUD do timer da bomba** no topo central (barra de progresso, aviso de 10 s,
+  defuse em andamento, desarmada/explodiu), marcadores de granadas/projéteis
+  (cor por tipo, distância, countdown de detonação) e armas no chão (label +
+  distância), todos filtrados por skip dormant/distância máxima e projetados
+  pela `dwViewMatrix`.
 
 ## Arquivos
 
@@ -145,10 +159,12 @@ third_party/imgui/          Dear ImGui v1.93.1 vendorizado (MIT)
 Evidências completas e limites em [validation.md](validation.md) (seção S2.1) e
 capturas em `docs/validation/panel-s21-*.png`:
 
-- `ctest` 1/1 e `onz_tests`: 8 grupos PASS — `keys`, `config` (roundtrip JSON v5,
+- `ctest` 1/1 e `onz_tests`: 10 grupos PASS — `keys`, `config` (roundtrip JSON v5,
   clamps, config parcial, rejeita não-objeto, keybinds inválidas), `humanizer`,
-  `override`, `bones`, `target`, `scope`, `ipc` (`CoreIpcServer`/`ping`/erro/
-  reconexão/pipe inexistente/stop) em pipe temporário;
+  `override`, `bones`, `target`, **`world`** (classificação por designer name,
+  C4/timers/defuse/site, granadas/projéteis/armas no chão, rules, armor/dormant,
+  JSON e fallback sem offsets WORLD), `scope`, `ipc` (`CoreIpcServer`/`ping`/erro/
+  reconexão/pipe inexistente/stop) em pipe temporário, `stats`;
 - `python tools\hardening_audit.py --static-only`: **clean** — core/panel 0 URLs,
   0 imports proibidos; fonte 51 arquivos, 0 violações;
 - IPC real com core ao vivo no CS2 em partida (pid 17320, build 27459479,
@@ -175,8 +191,14 @@ capturas em `docs/validation/panel-s21-*.png`:
   (`SetCursorPos`/`mouse_event`/`keybd_event`) só para smoke de interação e
   hot-swap; não são evidência de sessão ao vivo com mouse/teclado físicos (item
   Tier S #2).
-- **WORLD:** placeholder do layout aprovado; bomb timer/defuse, granadas,
-  inventário e economia são S2.2 (sem dados simulados).
+- **WORLD/C4/granadas ao vivo:** o scan WORLD foi validado ao vivo em partida
+  real (curtime, rules, 22 armas no chão com label/def_index/origem e
+  `armor`/`dormant` no local) mas a sessão observada não tinha C4 plantada nem
+  granadas/dormant=1; C4/timer/defuse/site e projéteis foram validados por
+  schema + teste sintético `world`. Inventário/economia/radar e labels de
+  utilidade (smoke/molotov) não fazem parte deste lote.
+- **Armadura:** usa só `C_CSPlayerPawn.m_ArmorValue` (0x1F00); os campos de
+  `CCSPlayerController` vieram inconsistentes em runtime e não são usados.
 - **Visibilidade:** `m_bSpottedByMask` + graça; raycast/oclusão real é S3.
 - **Config instalado:** `local.json` v4 em disco migra para v5 em memória no core
   e no hub; o arquivo só é regravado ao aplicar/salvar pelo hub ou pelo painel.

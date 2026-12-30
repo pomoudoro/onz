@@ -23,6 +23,20 @@ struct VisualConfig {
     bool show_target = true;
     bool show_hud = true;
     bool show_watermark = true;
+
+    // S2.2 VISUAL
+    bool show_armor = true;
+    bool skip_dormant = true;
+    int box_style = 0;  // 0 = contorno, 1 = cantos, 2 = preenchida + contorno
+    bool box_custom_color = false;
+    float box_color[3] = {1.0f, 0.33f, 0.22f};
+    float max_dist_m = 0.0f;  // 0 = sem limite
+
+    // S2.2 WORLD (overlay)
+    bool show_c4 = true;
+    bool show_c4_timer_hud = true;
+    bool show_grenades = true;
+    bool show_ground_weapons = true;
 };
 
 struct Toast {
@@ -63,6 +77,9 @@ struct PanelUi {
     bool connected = false;
     std::string ipc_error;
     double connected_since_ms = 0.0;
+
+    // ---- WORLD lido direto pelo painel (fallback quando o core nao publica) ----
+    nlohmann::json local_world;
 
     // ---- jogo (anexo read-only do painel para o ESP) ----
     bool attached = false;

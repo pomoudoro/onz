@@ -22,10 +22,54 @@ constexpr Rgb kColAlly{64, 200, 255};
 constexpr Rgb kColVis{255, 84, 56};
 constexpr Rgb kColWall{236, 72, 150};
 constexpr Rgb kColTarget{255, 222, 70};
+constexpr Rgb kColArmor{96, 180, 255};
+constexpr Rgb kColC4{255, 84, 56};
+constexpr Rgb kColWeapon{235, 225, 180};
 
 ImU32 rgba(const Rgb& c, int a) { return IM_COL32(c.r, c.g, c.b, a); }
 
-void dashed_line(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 col, float thick, float dash = 6.0f, float gap = 4.0f) {
+Rgb rgb_from_floats(const float c[3]) {
+    auto f = [](float v) { return static_cast<int>(clampf(v, 0.0f, 1.0f) * 255.0f + 0.5f); };
+    return Rgb{f(c[0]), f(c[1]), f(c[2])};
+}
+
+void dashed_line(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 col, float thick, float dash = 6.0f, float gap = 4.0f);
+
+void corner_box(ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 col, float thick, bool solid) {
+    const float w = p1.x - p0.x;
+    const float h = p1.y - p0.y;
+    if (w < 2.0f || h < 2.0f) return;
+    const float lx = std::max(4.0f, w * 0.22f);
+    const float ly = std::max(4.0f, h * 0.22f);
+    auto seg = [&](ImVec2 a, ImVec2 b) {
+        if (solid) {
+            dl->AddLine(a, b, col, thick);
+        } else {
+            dashed_line(dl, a, b, col, thick);
+        }
+    };
+    seg(p0, ImVec2(p0.x + lx, p0.y));
+    seg(p0, ImVec2(p0.x, p0.y + ly));
+    seg(ImVec2(p1.x, p0.y), ImVec2(p1.x - lx, p0.y));
+    seg(ImVec2(p1.x, p0.y), ImVec2(p1.x, p0.y + ly));
+    seg(p1, ImVec2(p1.x - lx, p1.y));
+    seg(p1, ImVec2(p1.x, p1.y - ly));
+    seg(ImVec2(p0.x, p1.y), ImVec2(p0.x + lx, p1.y));
+    seg(ImVec2(p0.x, p1.y), ImVec2(p0.x, p1.y - ly));
+}
+
+Rgb grenade_color(GrenadeKind kind) {
+    switch (kind) {
+        case GrenadeKind::HE: return Rgb{255, 140, 60};
+        case GrenadeKind::Flashbang: return Rgb{250, 230, 90};
+        case GrenadeKind::Smoke: return Rgb{190, 200, 210};
+        case GrenadeKind::Molotov: return Rgb{255, 90, 50};
+        case GrenadeKind::Decoy: return Rgb{120, 200, 255};
+        default: return Rgb{230, 230, 230};
+    }
+}
+
+void dashed_line(ImDrawList* dl, ImVec2 a, ImVec2 b, ImU32 col, float thick, float dash, float gap) {
     const float dx = b.x - a.x;
     const float dy = b.y - a.y;
     const float len = std::sqrt(dx * dx + dy * dy);
@@ -165,11 +209,140 @@ bool draw_esp(const EspFrame& in, const VisualConfig& vis) {
         dl->AddLine(ImVec2(cx, cy + 1.5f), ImVec2(cx, cy + 5.0f), cross, 1.0f);
     }
 
+    // ---- WORLD (S2.2): granadas, armas no chao, C4 e timer ----
+    if (const WorldSnapshot* world = in.world) {
+        auto project_marker = [&](const Vec3& origin, float dz, Vec2& out_sp) -> bool {
+            Vec3 p = origin;
+            p.z += dz;
+            if (!world_to_screen(matrix, width, height, p, out_sp)) return false;
+            return out_sp.x > -80.0f && out_sp.x < static_cast<float>(width) + 80.0f && out_sp.y > -40.0f &&
+                   out_sp.y < static_cast<float>(height) + 40.0f;
+        };
+        auto dist_to = [&](const Vec3& p) -> float {
+            if (!local || !local->has_eye) return -1.0f;
+            return length(p - local->eye) * 0.0254f;
+        };
+        auto over_max_dist = [&](float d) { return vis.max_dist_m > 0.0f && d >= 0.0f && d > vis.max_dist_m; };
+
+        if (vis.show_ground_weapons) {
+            for (const auto& wp : world->ground_weapons) {
+                if (!wp.has_origin) continue;
+                if (vis.skip_dormant && wp.has_dormant && wp.dormant) continue;
+                const float d = dist_to(wp.origin);
+                if (over_max_dist(d)) continue;
+                Vec2 sp{};
+                if (!project_marker(wp.origin, 4.0f, sp)) continue;
+                const ImU32 col = rgba(kColWeapon, 235);
+                dl->AddRect(ImVec2(sp.x - 4.0f, sp.y - 4.0f), ImVec2(sp.x + 4.0f, sp.y + 4.0f), col, 0.0f, 0, 1.4f);
+                std::string lbl = wp.label.empty() ? wp.designer_name : wp.label;
+                if (d >= 0.0f) lbl += fmt(" %.0fm", d);
+                draw_text_shadow(dl, ImVec2(sp.x + 7.0f, sp.y - 7.0f), col, lbl);
+            }
+        }
+        if (vis.show_grenades) {
+            for (const auto& g : world->grenades) {
+                if (!g.has_origin) continue;
+                if (vis.skip_dormant && g.has_dormant && g.dormant) continue;
+                const float d = dist_to(g.origin);
+                if (over_max_dist(d)) continue;
+                Vec2 sp{};
+                if (!project_marker(g.origin, g.projectile ? 8.0f : 4.0f, sp)) continue;
+                const Rgb gc = grenade_color(g.kind);
+                const ImU32 col = rgba(gc, 240);
+                dl->AddCircleFilled(ImVec2(sp.x, sp.y), 4.5f, col);
+                dl->AddCircle(ImVec2(sp.x, sp.y), 6.5f, IM_COL32(0, 0, 0, 190), 0, 1.5f);
+                std::string lbl = fmt("%s %s", grenade_kind_name(g.kind), g.projectile ? "proj" : "item");
+                if (d >= 0.0f) lbl += fmt(" %.0fm", d);
+                if (g.projectile && g.has_detonate_time && world->have_curtime) {
+                    const float left = g.detonate_left(world->curtime);
+                    if (left > 0.0f && left < 60.0f) lbl += fmt(" %.1fs", left);
+                }
+                draw_text_shadow(dl, ImVec2(sp.x + 8.0f, sp.y - 7.0f), col, lbl);
+            }
+        }
+        const auto& c4 = world->c4;
+        if (vis.show_c4 && c4.present && c4.has_origin) {
+            Vec2 sp{};
+            if (project_marker(c4.origin, 8.0f, sp)) {
+                const ImU32 col = rgba(kColC4, 255);
+                dl->AddQuad(ImVec2(sp.x, sp.y - 8.0f), ImVec2(sp.x + 7.0f, sp.y), ImVec2(sp.x, sp.y + 8.0f),
+                            ImVec2(sp.x - 7.0f, sp.y), col, 2.0f);
+                std::string lbl = fmt("C4 [%s]", c4.site_label());
+                if (c4.ticking && c4.has_blow_time && world->have_curtime) {
+                    lbl += fmt(" %.1fs", std::max(0.0f, c4.time_left(world->curtime)));
+                } else if (c4.defused) {
+                    lbl += " DEFUSED";
+                } else if (c4.exploded) {
+                    lbl += " EXPLODED";
+                }
+                if (c4.being_defused && c4.has_defuse_countdown && world->have_curtime) {
+                    lbl += fmt(" | DEFUSE %.1fs", std::max(0.0f, c4.defuse_left(world->curtime)));
+                }
+                draw_text_shadow(dl, ImVec2(sp.x + 10.0f, sp.y - 7.0f), col, lbl);
+            }
+        }
+        if (vis.show_c4_timer_hud && c4.present && (c4.ticking || c4.being_defused || c4.defused || c4.exploded)) {
+            const char* state_txt = c4.defused ? "DESARMADA"
+                                    : c4.exploded ? "EXPLODIU"
+                                    : c4.being_defused ? "DESARMANDO"
+                                    : c4.ticking ? "PLANTADA"
+                                                 : "INATIVA";
+            std::string head = fmt("C4 [%s] %s", c4.site_label(), state_txt);
+            std::string l1;
+            if (c4.defused) {
+                l1 = "BOMBA DESARMADA";
+            } else if (c4.exploded) {
+                l1 = "BOMBA EXPLODIU";
+            } else if (c4.has_blow_time && world->have_curtime) {
+                l1 = fmt("BOMBA %.1fs", std::max(0.0f, c4.time_left(world->curtime)));
+            } else {
+                l1 = "timer indisponivel";
+            }
+            std::string l2;
+            if (c4.cannot_be_defused) {
+                l2 = "nao pode desarmar";
+            } else if (c4.being_defused && c4.has_defuse_countdown && world->have_curtime) {
+                l2 = fmt("DEFUSE %.1fs", std::max(0.0f, c4.defuse_left(world->curtime)));
+            }
+            const ImVec2 ts_head = ImGui::CalcTextSize(head.c_str());
+            const ImVec2 ts_l1 = ImGui::CalcTextSize(l1.c_str());
+            const ImVec2 ts_l2 = l2.empty() ? ImVec2(0.0f, 0.0f) : ImGui::CalcTextSize(l2.c_str());
+            const float box_w = std::max({ts_head.x, ts_l1.x, ts_l2.x}) + 22.0f;
+            const float line_h = 17.0f;
+            const float box_h = 12.0f + line_h * (l2.empty() ? 2.0f : 3.0f);
+            const float bx = (static_cast<float>(width) - box_w) * 0.5f;
+            const float by = 12.0f;
+            const ImU32 accent = c4.defused ? IM_COL32(120, 224, 140, 255)
+                                : c4.exploded ? IM_COL32(255, 86, 74, 255)
+                                : (c4.being_defused || c4.ten_sec_warning) ? IM_COL32(250, 210, 70, 255)
+                                                                           : IM_COL32(255, 96, 82, 255);
+            dl->AddRectFilled(ImVec2(bx, by), ImVec2(bx + box_w, by + box_h), IM_COL32(8, 8, 12, 188), 4.0f);
+            dl->AddRect(ImVec2(bx, by), ImVec2(bx + box_w, by + box_h), accent, 4.0f, 0, 1.4f);
+            draw_text_shadow(dl, ImVec2(bx + 10.0f, by + 5.0f), accent, head);
+            draw_text_shadow(dl, ImVec2(bx + 10.0f, by + 5.0f + line_h),
+                             c4.ten_sec_warning ? IM_COL32(250, 210, 70, 255) : IM_COL32(235, 236, 240, 245), l1);
+            if (!l2.empty()) {
+                draw_text_shadow(dl, ImVec2(bx + 10.0f, by + 5.0f + line_h * 2.0f), IM_COL32(250, 210, 70, 255), l2);
+            }
+            if (c4.ticking && !c4.defused && !c4.exploded && c4.has_timer_length && c4.timer_length > 0.0f &&
+                c4.has_blow_time && world->have_curtime) {
+                const float frac =
+                    clampf(std::max(0.0f, c4.time_left(world->curtime)) / c4.timer_length, 0.0f, 1.0f);
+                const float bar_y = by + box_h - 3.5f;
+                dl->AddRectFilled(ImVec2(bx + 10.0f, bar_y), ImVec2(bx + box_w - 10.0f, bar_y + 2.5f),
+                                  IM_COL32(255, 255, 255, 36));
+                dl->AddRectFilled(ImVec2(bx + 10.0f, bar_y),
+                                  ImVec2(bx + 10.0f + (box_w - 20.0f) * frac, bar_y + 2.5f), accent);
+            }
+        }
+    }
+
     // ---- coleta de jogadores para desenhar ----
     std::vector<RenderedPlayer> draw_list;
     draw_list.reserve(snap.players.size());
     for (const auto& p : snap.players) {
         if (p.is_local || !p.alive || p.health <= 0) continue;
+        if (vis.skip_dormant && p.has_dormant && p.dormant) continue;
         const bool ally = local && p.team == local->team;
         if (ally && !vis.show_allies) continue;
         if (!local && !vis.show_allies && !is_playing_team(p.team)) continue;
@@ -182,6 +355,7 @@ bool draw_esp(const EspFrame& in, const VisualConfig& vis) {
                        target_view->target.entity_index == p.entity_index && target_view->target.pawn == p.pawn;
         if (local && local->has_eye && p.has_origin) {
             rp.dist_m = length(p.origin + Vec3{0.0f, 0.0f, 64.0f} - local->eye) * 0.0254f;
+            if (vis.max_dist_m > 0.0f && rp.dist_m > vis.max_dist_m) continue;
         }
         if (vis.show_skeleton || vis.show_box) {
             rp.skeleton = entities.read_skeleton(p.pawn, p.scene);
@@ -230,7 +404,8 @@ bool draw_esp(const EspFrame& in, const VisualConfig& vis) {
     for (const auto& rp : draw_list) {
         if (!rp.pawn) continue;
         const PawnEntity& p = *rp.pawn;
-        const Rgb base = rp.ally ? kColAlly : (rp.visible ? kColVis : kColWall);
+        Rgb base = rp.ally ? kColAlly : (rp.visible ? kColVis : kColWall);
+        if (!rp.ally && vis.box_custom_color) base = rgb_from_floats(vis.box_color);
         const bool solid = rp.ally || rp.visible;
 
         // snaplines
@@ -281,23 +456,30 @@ bool draw_esp(const EspFrame& in, const VisualConfig& vis) {
             }
         }
 
-        // caixa + HP + textos
+        // caixa + HP/armor + textos
         if (rp.has_box) {
             const float bh = rp.max_y - rp.min_y;
+            const float bar_w = 4.0f;
+            const float bar_x = rp.min_x - 8.0f;
+            const float bar_top = rp.min_y;
+            const float bar_h = std::max(18.0f, bh);
             if (vis.show_box) {
                 const ImVec2 p0(rp.min_x, rp.min_y);
                 const ImVec2 p1(rp.max_x, rp.max_y);
-                if (solid) {
-                    dl->AddRect(p0, p1, rgba(base, rp.visible ? 190 : 130), 0.0f, 0, 1.3f);
+                if (vis.box_style == 1) {
+                    corner_box(dl, p0, p1, rgba(base, solid ? 220 : 170), 1.6f, solid);
                 } else {
-                    dashed_rect(dl, p0, p1, rgba(base, 150), 1.3f);
+                    if (vis.box_style == 2) {
+                        dl->AddRectFilled(p0, p1, rgba(base, solid ? 26 : 14));
+                    }
+                    if (solid) {
+                        dl->AddRect(p0, p1, rgba(base, rp.visible ? 190 : 130), 0.0f, 0, 1.3f);
+                    } else {
+                        dashed_rect(dl, p0, p1, rgba(base, 150), 1.3f);
+                    }
                 }
             }
             if (vis.show_hp_bar) {
-                const float bar_w = 4.0f;
-                const float bar_x = rp.min_x - 8.0f;
-                const float bar_top = rp.min_y;
-                const float bar_h = std::max(18.0f, bh);
                 dl->AddRectFilled(ImVec2(bar_x - 1.0f, bar_top - 1.0f), ImVec2(bar_x + bar_w + 1.0f, bar_top + bar_h + 1.0f),
                                   IM_COL32(0, 0, 0, 185));
                 const float frac = clampf(static_cast<float>(p.health) / 100.0f, 0.0f, 1.0f);
@@ -307,6 +489,14 @@ bool draw_esp(const EspFrame& in, const VisualConfig& vis) {
                 dl->AddRectFilled(ImVec2(bar_x, bar_top + bar_h * (1.0f - frac)), ImVec2(bar_x + bar_w, bar_top + bar_h),
                                   hp_col);
             }
+            if (vis.show_armor && p.has_armor) {
+                const float abar_x = rp.max_x + 4.0f;
+                dl->AddRectFilled(ImVec2(abar_x - 1.0f, bar_top - 1.0f), ImVec2(abar_x + bar_w + 1.0f, bar_top + bar_h + 1.0f),
+                                  IM_COL32(0, 0, 0, 185));
+                const float afrac = clampf(static_cast<float>(p.armor) / 100.0f, 0.0f, 1.0f);
+                dl->AddRectFilled(ImVec2(abar_x, bar_top + bar_h * (1.0f - afrac)),
+                                  ImVec2(abar_x + bar_w, bar_top + bar_h), rgba(kColArmor, 255));
+            }
             if (rp.is_target) {
                 const float e = 3.0f;
                 dl->AddRect(ImVec2(rp.min_x - e, rp.min_y - e), ImVec2(rp.max_x + e, rp.max_y + e),
@@ -314,7 +504,10 @@ bool draw_esp(const EspFrame& in, const VisualConfig& vis) {
             }
             if (vis.show_labels) {
                 const std::string side = team_side_name(p.team);
-                const std::string line1 = fmt("%s [%s] %d", p.name.empty() ? "?" : p.name.c_str(), side.c_str(), p.health);
+                std::string armor_txt;
+                if (vis.show_armor && p.has_armor) armor_txt = fmt(" A%d", p.armor);
+                const std::string line1 =
+                    fmt("%s [%s] %d%s", p.name.empty() ? "?" : p.name.c_str(), side.c_str(), p.health, armor_txt.c_str());
                 const float tx = clampf(rp.min_x, 4.0f, std::max(4.0f, static_cast<float>(width) - 170.0f));
                 const float ty = clampf(rp.min_y - 16.0f, 2.0f, static_cast<float>(height) - 16.0f);
                 const ImU32 c1 = rp.is_target ? rgba(kColTarget, 255) : rgba(base, 255);
@@ -335,8 +528,11 @@ bool draw_esp(const EspFrame& in, const VisualConfig& vis) {
             Vec2 sp{};
             if (world_to_screen(matrix, width, height, top, sp) && sp.x > -100.0f && sp.x < width + 100.0f &&
                 sp.y > -100.0f && sp.y < height + 100.0f) {
-                const std::string label = fmt("%s [%s] %d %s", p.name.empty() ? "?" : p.name.c_str(), team_side_name(p.team),
-                                              p.health, rp.visible ? "VIS" : "WALL");
+                std::string armor_txt;
+                if (vis.show_armor && p.has_armor) armor_txt = fmt(" A%d", p.armor);
+                const std::string label = fmt("%s [%s] %d%s %s", p.name.empty() ? "?" : p.name.c_str(),
+                                              team_side_name(p.team), p.health, armor_txt.c_str(),
+                                              rp.visible ? "VIS" : "WALL");
                 const ImU32 c1 = rp.is_target ? rgba(kColTarget, 255) : rgba(base, 255);
                 draw_text_shadow(dl, ImVec2(sp.x - 60.0f, sp.y - 14.0f), c1, label);
             }

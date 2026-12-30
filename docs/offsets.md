@@ -46,8 +46,18 @@ com o valor medido em memória:
 - `CCSPlayerController.m_iPawnHealth` = `0x938` (schema listava `0x900`)
 - `CSkeletonInstance.m_boneArray` = `scene_node + 0x1C0` (ponteiro por
   instância; o candidato `0x1A0` continha o inteiro `3`, não um ponteiro)
-- `CGameSceneNode.m_bDormant` do schema (`0xE7`) não é bool no cliente e foi
-  removido; não é usado pelo core.
+- `GlobalVars.curtime` = `0x30` (float, `*(float*)(*(uintptr_t*)(client+dwGlobalVars)+0x30)`):
+  `GlobalVars` não é exposta no schema; confirmado em runtime contra
+  `m_flSimulationTime` do pawn/arma ativos em amostras consecutivas
+  (`40924.8750` vs `40924.8750`; `41179.3398` vs `41179.3438`, avançando 1.0/s).
+- `CEntityIdentity.m_designerName` = `0x20` (`CUtlSymbolLarge`, ponteiro direto
+  para a C string): layout do schema (`assetrename.dll`, `0x20`) confirmado em
+  runtime na tabela de entidades do client (`weapon_ak47`, `weapon_awp`,
+  `weapon_knife`, `cs_player_controller`, `cs_gamerules`, `func_bomb_target`).
+- `CGameSceneNode.m_bDormant` = `259`/`0x103` (bool, `client.dll`): o candidato
+  antigo do schema (`0xE7`) não era bool no cliente; o campo foi promovido com
+  módulo `client.dll` e lido como `0` nas entidades ativas observadas em runtime
+  em 30/12/2026. Ainda não houve observação de `dormant=1` em entidade oculta.
 
 ## Globais derivados — build 27459479 (Patch 1.42.0.2)
 
@@ -156,9 +166,46 @@ Notas:
   (`TargetLead::predict_point`). `m_iIDEntIndex` (`0x370C`), `m_bIsScoped`
   (`0x1ED0`), `m_zoomLevel` (`0x1F60`), `m_fAccuracyPenalty` (`0x1A58`) e
   `m_vecCsViewPunchAngle` (`+0x48`) sustentam triggerbot, scope e RCS.
-- **Totais desta build:** 19 globais + 51 campos no `offsets.json`, todos
+### WORLD — C4, granadas, armas no chão e regras (S2.2)
+
+- **Curtime:** `dwGlobalVars` → `+0x30` (`GlobalVars.curtime`, manual) é a base
+  dos `GameTime_t`; `time_left = m_flC4Blow - curtime`,
+  `defuse_left = m_flDefuseCountDown - curtime`,
+  `detonação = m_flDetonateTime - curtime`. Se `dwGlobalVars`/curtime faltar, os
+  derivados viram `null` no JSON/HUD (nunca inventa timer).
+- **Regras:** `dwGameRules` é lido **sempre pelo ponteiro global** (`client +
+  dwGameRules`; o ponteiro bate com `cs_gamerules + 0x600`): `m_bFreezePeriod`
+  `0x40`, `m_iRoundTime` `0x68`, `m_gamePhase` `0x84`, `m_bMapHasBombTarget`
+  `0x99`, `m_bBombPlanted` `0x8C7`, `m_bBombDropped` `0x9A8`,
+  `m_iRoundWinStatus` `0x9AC` (offsets absolutos do layout client).
+- **C4:** `dwPlantedC4` → `C_PlantedC4*` (nulo fora de plantio): `m_bBombTicking`
+  `0x1288`, `m_nBombSite` `0x128C` (0=A, 1=B), `m_flC4Blow` `0x12B8`,
+  `m_flTimerLength` `0x12C0`, `m_bBeingDefused` `0x12C4`,
+  `m_bCannotBeDefused` `0x12BC`, `m_flDefuseLength` `0x12D4`,
+  `m_flDefuseCountDown` `0x12D8`, `m_bBombDefused` `0x12DC`, `m_hBombDefuser`
+  `0x12E0`, `m_bHasExploded` `0x12BD`, `m_bC4Activated` `0x12D0`,
+  `m_bTenSecWarning` `0x12D1`; origem via `m_pGameSceneNode` → `m_vecAbsOrigin`.
+- **Granadas:** `m_designerName` classifica itens (`weapon_hegrenade`,
+  `weapon_flashbang`, `weapon_smokegrenade`, `weapon_molotov`,
+  `weapon_incgrenade`, `weapon_decoy`) e projéteis (`*_projectile`):
+  `C_BaseGrenade.m_bIsLive` `0x126A`, `m_flDetonateTime` `0x1270`,
+  `m_hThrower` `0x1290`, `C_BaseCSGrenadeProjectile.m_flSpawnTime` `0x12E8`,
+  `m_nBounces` `0x12C8`, `C_SmokeGrenadeProjectile.m_bDidSmokeEffect` `0x1364`.
+  Projéteis entram sempre; itens no chão só com `m_hOwnerEntity` inválido.
+- **Armas no chão:** entidades `weapon_*` (exceto `weapon_c4` e granadas) com
+  `m_hOwnerEntity` (`0x520`) inválido (`0xFFFFFFFF`); label pela tabela de
+  `def_index` (`C_EconEntity.m_AttributeManager 0x1290` →
+  `C_AttributeContainer.m_Item 0x50` → `C_EconItemView.m_iItemDefinitionIndex
+  0x1BA`); origem em `scene + 0xC8`; dormant em `scene + 0x103`.
+- **Armadura:** `C_CSPlayerPawn.m_ArmorValue` `0x1F00` (`0..100`, confirmado em
+  runtime: 100/0). Campos de `CCSPlayerController` (`0x93C/0x940/0x941`) vieram
+  inconsistentes no probe e não são usados.
+- **Download/tolerância:** `EntityReader::world_offsets_ok()` valida globais e
+  campos WORLD; offsets antigos sem o bloco continuam válidos para o core/ESP
+  (o WORLD desliga e o JSON publica `world: null`, sem quebrar o resto).
+- **Totais desta build:** 19 globais + 71 campos no `offsets.json`, todos
   `verified: true`; `tools/build_offsets.py --verify` re-deriva os 19 globais e
-  confere os 51 campos.
+  confere os 71 campos.
 
 ## Cross-check nominal vs catálogo (build 26879581)
 

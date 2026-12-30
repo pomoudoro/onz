@@ -30,6 +30,7 @@ struct EspFrame {
     const TargetView* target = nullptr;
     float fov_deg = 8.0f;
     std::string weapon_label;
+    const WorldSnapshot* world = nullptr;
 };
 
 // Desenha FOV, crosshair, ESP (caixas/HP/esqueleto/snaplines/textos) no

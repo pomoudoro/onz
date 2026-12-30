@@ -5,9 +5,12 @@
 #include "core/mem/mem.hpp"
 #include "core/offsets/offsets.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace onz {
@@ -45,6 +48,7 @@ struct EntityEntry {
     uint32_t index = 0;
     uintptr_t identity = 0;
     uintptr_t entity = 0;
+    std::string designer_name;
 };
 
 struct ChunkWalkResult {
@@ -141,6 +145,10 @@ struct PawnEntity {
     bool has_eye = false;
     int weapon_def_index = 0;
     bool is_local = false;
+    int armor = 0;
+    bool has_armor = false;
+    bool dormant = false;
+    bool has_dormant = false;
     std::string name;
 };
 
@@ -194,6 +202,127 @@ struct EntitySnapshot {
     }
 };
 
+// ---- WORLD (S2.2) ----
+
+enum class GrenadeKind : uint8_t {
+    Unknown = 0,
+    HE,
+    Flashbang,
+    Smoke,
+    Molotov,
+    Decoy,
+};
+
+const char* grenade_kind_name(GrenadeKind kind) noexcept;
+GrenadeKind grenade_kind_from_name(std::string_view designer_name) noexcept;
+bool is_grenade_item_name(std::string_view designer_name) noexcept;
+bool is_grenade_projectile_name(std::string_view designer_name) noexcept;
+bool is_ground_weapon_designer_name(std::string_view designer_name) noexcept;
+std::string weapon_label_from_designer_name(std::string_view designer_name);
+
+struct WorldRules {
+    bool valid = false;
+    bool freeze_period = false;
+    int round_time = 0;
+    int game_phase = 0;
+    bool map_has_bomb_target = false;
+    bool bomb_planted = false;
+    bool bomb_dropped = false;
+    int round_win_status = 0;
+};
+
+struct WorldC4 {
+    bool present = false;
+    uintptr_t entity = 0;
+    uintptr_t scene = 0;
+    bool ticking = false;
+    bool defused = false;
+    bool exploded = false;
+    bool cannot_be_defused = false;
+    bool c4_activated = false;
+    bool ten_sec_warning = false;
+    bool being_defused = false;
+    int site = -1;
+    Vec3 origin{};
+    bool has_origin = false;
+    bool dormant = false;
+    bool has_dormant = false;
+    float blow_time = 0.0f;
+    bool has_blow_time = false;
+    float timer_length = 0.0f;
+    bool has_timer_length = false;
+    float defuse_length = 0.0f;
+    bool has_defuse_length = false;
+    float defuse_countdown = 0.0f;
+    bool has_defuse_countdown = false;
+    uint32_t defuser_handle = EntityHandle::kInvalid;
+    int defuser_entity_index = -1;
+    std::string defuser_name;
+
+    float time_left(float curtime) const noexcept;
+    float defuse_left(float curtime) const noexcept;
+    bool detonating() const noexcept { return present && ticking && !defused && !exploded; }
+    const char* site_label() const noexcept;
+    const char* state_name() const noexcept;
+};
+
+struct WorldGrenade {
+    int entity_index = -1;
+    uintptr_t entity = 0;
+    uintptr_t scene = 0;
+    std::string designer_name;
+    GrenadeKind kind = GrenadeKind::Unknown;
+    bool projectile = false;  // true = projetil lancado; false = item no chao
+    Vec3 origin{};
+    bool has_origin = false;
+    Vec3 velocity{};
+    bool has_velocity = false;
+    bool dormant = false;
+    bool has_dormant = false;
+    bool live = false;
+    bool has_live = false;
+    float detonate_time = 0.0f;
+    bool has_detonate_time = false;
+    float spawn_time = 0.0f;
+    bool has_spawn_time = false;
+    int bounces = 0;
+    bool has_bounces = false;
+    bool smoke_effect = false;
+    bool has_smoke_effect = false;
+    uint32_t thrower_handle = EntityHandle::kInvalid;
+    int thrower_entity_index = -1;
+    std::string thrower_name;
+    int def_index = 0;
+
+    float detonate_left(float curtime) const noexcept;
+};
+
+struct WorldWeapon {
+    int entity_index = -1;
+    uintptr_t entity = 0;
+    uintptr_t scene = 0;
+    std::string designer_name;
+    std::string label;
+    int def_index = 0;
+    Vec3 origin{};
+    bool has_origin = false;
+    bool dormant = false;
+    bool has_dormant = false;
+    uint32_t owner_handle = EntityHandle::kInvalid;
+};
+
+struct WorldSnapshot {
+    bool have_curtime = false;
+    float curtime = 0.0f;
+    WorldRules rules;
+    WorldC4 c4;
+    std::vector<WorldGrenade> grenades;
+    std::vector<WorldWeapon> ground_weapons;
+    int entities_scanned = 0;
+};
+
+nlohmann::json world_to_json(const WorldSnapshot& world);
+
 // Entity list da build atual (confirmado em runtime em 27459479):
 //   dwEntityList -> CGameEntitySystem*
 //   CGameEntitySystem + 0x10 -> array de 64 ponteiros de chunk
@@ -206,6 +335,9 @@ public:
 
     // true se todos os offsets necessarios existem no offsets.json.
     bool offsets_ok(std::string* err = nullptr) const;
+
+    // true se todos os globais/campos do bloco WORLD existem no offsets.json.
+    bool world_offsets_ok(std::string* err = nullptr) const;
 
     // CGameEntitySystem* (0 se nulo/ilegivel).
     uintptr_t system() const;
@@ -226,6 +358,20 @@ public:
 
     // Snapshot dos jogadores: controllers 1..64 -> m_hPlayerPawn (handle) -> pawn.
     bool scan_players(EntitySnapshot& out) const;
+
+    // ---- WORLD (S2.2), tudo somente leitura via RPM ----
+    // curtime (dwGlobalVars+0x30): base dos GameTime_t de C4/granadas.
+    std::optional<float> read_curtime() const;
+    // CEntityIdentity.m_designerName (CUtlSymbolLarge -> C string).
+    std::optional<std::string> read_designer_name(uintptr_t identity) const;
+    // dwPlantedC4 -> C_PlantedC4*; nullopt se ausente/nulo.
+    std::optional<WorldC4> read_c4() const;
+    // dwGameRules -> C_CSGameRules* (layout client.dll).
+    std::optional<WorldRules> read_game_rules() const;
+    // Snapshot WORLD: C4 plantada, granadas (itens no chao/projeteis), armas no
+    // chao (designerName weapon_* com m_hOwnerEntity invalido) e regras da rodada.
+    // players e opcional; se informado resolve nome do defuser/lancador.
+    bool scan_world(WorldSnapshot& out, const EntitySnapshot* players = nullptr) const;
 
     // Osso do pawn (array em scene + 0x1C0, CTransform de 32 bytes, posicao no
     // inicio). Retorna nullopt se o ponteiro/posicao nao for plausivel.

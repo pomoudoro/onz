@@ -772,6 +772,10 @@ int cmd_run(const Args& args, bool live) {
     std::string status_phase = "starting";
     nlohmann::json status_target = nullptr;
     nlohmann::json status_local = nullptr;
+    nlohmann::json status_world = nullptr;
+    const bool world_ok = entities.world_offsets_ok();
+    WorldSnapshot world_cache;
+    double last_world_scan = 0.0;
     KeyFrame status_kf;
     bool status_focused = false;
     int status_sign_on = -1;
@@ -815,6 +819,7 @@ int cmd_run(const Args& args, bool live) {
               {"panic_active", keygate.panic_active()}}},
             {"target", status_target},
             {"local", status_local},
+            {"world", status_world},
             {"counters", counters_to_json(report.counters)},
             {"disk_checks", json::array()},
             {"runtime_checks", json::array()},
@@ -1063,6 +1068,14 @@ int cmd_run(const Args& args, bool live) {
             const bool have_angles = read_view_angles(reader, off, client, view_angles);
             EntitySnapshot snap;
             const bool have_players = entities.scan_players(snap);
+            if (world_ok && now - last_world_scan >= 200.0) {
+                last_world_scan = now;
+                WorldSnapshot ws_world;
+                if (entities.scan_world(ws_world, &snap)) {
+                    world_cache = std::move(ws_world);
+                    status_world = world_to_json(world_cache);
+                }
+            }
             if (!have_matrix || !have_angles || !have_players) {
                 ++read_failures;
                 if (live) release_buttons(now);
@@ -1215,6 +1228,9 @@ int cmd_run(const Args& args, bool live) {
                         nlohmann::json{{"health", local->health},
                                        {"alive", local->alive},
                                        {"team_name", team_side_name(local->team)},
+                                       {"armor", local->has_armor ? local->armor : 0},
+                                       {"has_armor", local->has_armor},
+                                       {"dormant", local->dormant},
                                        {"weapon", weapon_final},
                                        {"def_index", ws.valid ? ws.def_index : 0},
                                        {"scoped", ws.is_scoped},
@@ -1470,6 +1486,8 @@ int cmd_run(const Args& args, bool live) {
 
     status_phase = "ended";
     status_target = nullptr;
+    status_local = nullptr;
+    status_world = nullptr;
     publish_ipc_status(true);
     ipc_server.stop();
     std::string stats_err;

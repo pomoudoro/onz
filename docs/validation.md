@@ -791,3 +791,85 @@ Correções dos achados da revisão do S2.1 sem mudar escopo/contrato B1
   decidir sobre canal acessível (repo público ou endpoint autenticado).
 - Sem validação ao vivo com mouse/teclado físicos (Tier S #2) nesta rodada; o
   smoke de UI/updater não foi repetido com clique no tray.
+
+---
+
+# S2.2 WORLD (30/12/2026)
+
+Lote WORLD do `onz-panel`/`onz-core`: bomba (C4/timer/defuse/site), granadas
+(itens no chão e projéteis), armas no chão, regras da rodada e opções VISUAL
+(armadura, skip dormant, estilo/cor da caixa, distância máxima), mantendo o
+contrato B1 read-only (`OpenProcess 0x1010` + `ReadProcessMemory`; sem
+write/inject/hook; `SendInput` inalterado).
+
+## Implementação
+
+- **Offsets (`offsets/builds/27459479/schema_fields.json` + pipeline):** 2
+  novos `manual` (`GlobalVars.curtime` 0x30 e `CEntityIdentity.m_designerName`
+  0x20) e 20 campos `client.dll` promovidos (`CGameSceneNode.m_bDormant 0x103`,
+  `C_PlantedC4.*`, `C_BaseGrenade.*`, `C_BaseCSGrenadeProjectile.*`,
+  `C_SmokeGrenadeProjectile.m_bDidSmokeEffect`, `C_CSGameRules.*`). Regenerado
+  `offsets.json` pelo pipeline (`build_offsets.py --verify`: 19 globais + 71
+  campos).
+- **`src/core/entities/entities.{hpp,cpp}`:** `EntityEntry.designer_name`
+  preenchido no `walk_all`; `PawnEntity` recebe `armor`/`has_armor` (via
+  `C_CSPlayerPawn.m_ArmorValue`) e `dormant`/`has_dormant` (via
+  `CGameSceneNode.m_bDormant`); structs e JSON `WorldRules`/`WorldC4`/
+  `WorldGrenade`/`WorldWeapon`/`WorldSnapshot`; `world_offsets_ok()`,
+  `read_curtime()`, `read_designer_name()`, `read_c4()`, `read_game_rules()`,
+  `scan_world()` (classificação por `designerName`, C4 por `dwPlantedC4`,
+  regras pelo ponteiro `dwGameRules`, armas no chão com `m_hOwnerEntity`
+  inválido, projéteis sempre, itens com owner válido ignorados). `offsets_ok()`
+  legado continua aceitando offsets sem o bloco WORLD.
+- **`src/core/main.cpp`:** varre `scan_world` a cada 200 ms quando os offsets
+  WORLD existem e publica `world` no `status` IPC (nulo no fim da sessão);
+  `local` inclui `armor`/`has_armor`/`dormant`.
+- **Painel (`src/panel/*`):** `VisualConfig` ganha opções VISUAL (armadura, skip
+  dormant, distância máxima, 3 estilos de caixa, cor personalizada) e toggles
+  WORLD (C4, HUD do timer, granadas, armas no chão); `EspFrame`/`draw_esp`
+  desenham marcadores WORLD (C4 + timer/defuse/site, HUD da bomba no topo,
+  granadas com countdown, armas com label/distância), barra/label de armadura e
+  caixa por estilo/cor; aba WORLD mostra regras, C4, granadas, armas e sessão
+  lendo o bloco `world` do IPC ou a leitura local read-only do painel
+  (`scan_world` a cada 250 ms) quando o core não publica; HUD inclui linha
+  `world:`.
+- **Testes:** grupo `world` em `tests/core_tests.cpp` (classificação por nomes
+  reais/variantes, C4 ticking/defusing/site/timers/defuser, graceful degradation
+  com `dwPlantedC4`/`dwGlobalVars` nulos, `read_game_rules`, granadas projétil
+  e item, armas no chão inclusive chunk 1 e dormant, armas carregadas/entidades
+  de mapa ignoradas, JSON com/sem curtime, armor/dormant em `read_pawn`,
+  `world_offsets_ok`/`scan_world` sem offsets WORLD).
+
+## Verificação
+
+| Checagem | Resultado |
+|---|---|
+| `cmake --build --preset x64-release` | exit 0 (MSVC 14.44 / SDK 10.0.26100) |
+| `ctest --test-dir build\x64-release --output-on-failure` | 1/1 PASS (`onz_core_tests`) |
+| `build\x64-release\bin\onz_tests.exe` | `ONZ core tests: PASS` — 10 grupos (`keys, config, humanizer, override, bones, target, world, scope, ipc, stats`) |
+| `cargo test --release --manifest-path hub\src-tauri\Cargo.toml` | 8/8 PASS |
+| `npm run build` em `hub/` (Tauri `--no-bundle`) | exit 0; `target\release\onz-hub.exe` reconstruído |
+| `node --check hub\ui\app.js` | exit 0 |
+| `python tools\hardening_audit.py --static-only` | `clean` — 51 fontes, core/panel 0 imports proibidos/URLs, hub 54 URLs/0 desconhecidas |
+| `python tools\build_offsets.py --verify --quiet` | `VERIFY OK: 19 globais + 71 campos conferem` |
+| `onz-core --verify --soak 1 --json` | gate disco/runtime ok, 7/7 PASS, `SMOKE OK` |
+| `onz-core --dry-run --duration 4 --pipe onz-world-livetest` + `{"cmd":"status"}` no pipe | CS2 real em partida (pid 17320, build 27459479, `signOnState=6`): `world` publicado no IPC; `curtime` 41908.0508→41908.8672 em amostras consecutivas; `entities_scanned=542`; `rules` válidas (`freeze_period=false`, `round_time=3600`, `game_phase=1`, `map_has_bomb_target=false`, `bomb_planted=false`, `bomb_dropped=false`); `ground_weapons=22` com `designer_name`/`label`/`def_index` coerentes (AWP=9, SSG 08=40, AK-47=7) e `owner_handle=0xFFFFFFFF`; `c4=null` e `grenades=[]` na partida observada; `local` com `armor=0`, `has_armor=true`, `dormant=false`; 500 ticks dry-run com 0 falhas de leitura |
+
+## Limites
+
+- **C4 plantada e granadas ao vivo:** a partida observada não tinha bomb
+  target/C4 plantada (`dwPlantedC4` nulo, `m_bMapHasBombTarget=0`) nem granadas
+  em voo/no chão; timers de C4/defuse/detonação, site A/B, defuser, projéteis e
+  `smoke_effect` foram validados por schema + teste sintético `world`, não por
+  observação em partida com plantio/lançamento.
+- **Dormant:** `m_bDormant` foi lido em runtime como `false` nas entidades
+  ativas; não houve observação de `dormant=1` em entidade fora do PVS. O filtro
+  "ocultar dormant" e o campo no JSON foram testados sinteticamente.
+- **Granadas itens/projéteis:** a classificação cobre os nomes conhecidos
+  (`weapon_hegrenade/flashbang/smokegrenade/molotov/incgrenade/decoy` e
+  `*_projectile`) por substring tolerante; nomes novos de update futuro caem em
+  `Unknown` sem quebrar o scan.
+- **Fora do lote:** inventário/economia do time, radar/mini-mapa, labels de
+  utilidade (área de fumaça/molotov) e validação ao vivo com input físico
+  (Tier S #2) seguem pendentes. A release `v0.2.0` publicada não foi
+  republicada.

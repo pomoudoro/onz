@@ -751,6 +751,337 @@ void test_target_selector(const std::filesystem::path& src) {
     check(approx(p.x, 120.0f, 1e-2f), "lead clampa velocidade em 1200u/s");
 }
 
+// ---------------------------------------------------------------- world ----
+
+void test_world(const std::filesystem::path& src) {
+    Offsets off;
+    std::string err;
+    const auto build_dir = src / "offsets" / "builds" / "27459479";
+    check(load_offsets(build_dir, 27459479, off, err), "world carrega offsets: " + err);
+    check(off.has_field("GlobalVars.curtime") && off.has_field("CEntityIdentity.m_designerName"),
+          "offsets tem campos WORLD");
+    auto fo = [&](const char* n) { return off.field_offset(n); };
+    auto go = [&](const char* n) { return off.global_offset(n); };
+
+    // Classificacao por designer name (strings reais do CS2 + variacoes).
+    check(std::string(grenade_kind_name(GrenadeKind::HE)) == "HE" &&
+              std::string(grenade_kind_name(GrenadeKind::Molotov)) == "Molotov" &&
+              std::string(grenade_kind_name(GrenadeKind::Unknown)) == "?",
+          "grenade_kind_name");
+    check(grenade_kind_from_name("weapon_hegrenade") == GrenadeKind::HE, "kind weapon_hegrenade");
+    check(grenade_kind_from_name("hegrenade_projectile") == GrenadeKind::HE, "kind hegrenade_projectile");
+    check(grenade_kind_from_name("flashbang_projectile") == GrenadeKind::Flashbang, "kind flashbang_projectile");
+    check(grenade_kind_from_name("weapon_flashbang") == GrenadeKind::Flashbang, "kind weapon_flashbang");
+    check(grenade_kind_from_name("smokegrenade_projectile") == GrenadeKind::Smoke, "kind smokegrenade_projectile");
+    check(grenade_kind_from_name("weapon_molotov") == GrenadeKind::Molotov, "kind weapon_molotov");
+    check(grenade_kind_from_name("weapon_incgrenade") == GrenadeKind::Molotov, "kind weapon_incgrenade");
+    check(grenade_kind_from_name("decoy_projectile") == GrenadeKind::Decoy, "kind decoy_projectile");
+    check(grenade_kind_from_name("func_bomb_target") == GrenadeKind::Unknown, "kind entidade de mapa");
+    check(is_grenade_item_name("weapon_hegrenade") && !is_grenade_item_name("hegrenade_projectile") &&
+              !is_grenade_item_name("weapon_ak47"),
+          "is_grenade_item_name");
+    check(is_grenade_projectile_name("hegrenade_projectile") && !is_grenade_projectile_name("weapon_hegrenade") &&
+              !is_grenade_projectile_name("func_bomb_target"),
+          "is_grenade_projectile_name");
+    check(is_ground_weapon_designer_name("weapon_ak47") && is_ground_weapon_designer_name("weapon_knife") &&
+              !is_ground_weapon_designer_name("weapon_c4") &&
+              !is_ground_weapon_designer_name("weapon_smokegrenade") &&
+              !is_ground_weapon_designer_name("func_bomb_target") &&
+              !is_ground_weapon_designer_name("hegrenade_projectile"),
+          "is_ground_weapon_designer_name");
+    check(weapon_label_from_designer_name("weapon_ak47") == "AK-47" &&
+              weapon_label_from_designer_name("weapon_awp") == "AWP" &&
+              weapon_label_from_designer_name("weapon_unknown_xyz") == "weapon_unknown_xyz",
+          "weapon_label_from_designer_name");
+
+    const uint32_t scene_off = fo("C_BaseEntity.m_pGameSceneNode");
+    const uint32_t origin_off = fo("CGameSceneNode.m_vecAbsOrigin");
+    const uint32_t dormant_off = fo("CGameSceneNode.m_bDormant");
+    const uint32_t owner_off = fo("C_BaseEntity.m_hOwnerEntity");
+    const uint32_t name_off = fo("CEntityIdentity.m_designerName");
+    const uint32_t velocity_off = fo("C_BaseEntity.m_vecAbsVelocity");
+    const uint32_t armor_off = fo("C_CSPlayerPawn.m_ArmorValue");
+    check(scene_off != Offsets::kMissing && origin_off != Offsets::kMissing && dormant_off != Offsets::kMissing &&
+              owner_off != Offsets::kMissing && name_off != Offsets::kMissing && velocity_off != Offsets::kMissing &&
+              armor_off != Offsets::kMissing,
+          "campos WORLD presentes");
+
+    const uintptr_t client = 0x600000;
+    const uintptr_t sys = 0x700000;
+    const uintptr_t chunk0 = 0x1000000;
+    const uintptr_t chunk1 = 0x1100000;
+    const uintptr_t gv = 0x5000000;
+    const uintptr_t gr = 0x5100000;
+    const uintptr_t c4_ent = 0x5200000;
+    const uintptr_t c4_scene = 0x5300000;
+    const uint32_t g_entity_list = go("dwEntityList");
+    const uint32_t g_global_vars = go("dwGlobalVars");
+    const uint32_t g_game_rules = go("dwGameRules");
+    const uint32_t g_planted_c4 = go("dwPlantedC4");
+    check(g_entity_list != Offsets::kMissing && g_global_vars != Offsets::kMissing &&
+              g_game_rules != Offsets::kMissing && g_planted_c4 != Offsets::kMissing,
+          "globais WORLD presentes");
+
+    FakeReader reader;
+    reader.put<uintptr_t>(client + g_entity_list, sys);
+    std::vector<uint8_t> chunk0_buf(static_cast<size_t>(EntityReader::kSlotsPerChunk) * EntityReader::kIdentityStride, 0);
+    std::vector<uint8_t> chunk1_buf(static_cast<size_t>(EntityReader::kSlotsPerChunk) * EntityReader::kIdentityStride, 0);
+    auto set_identity = [&](std::vector<uint8_t>& buf, uint32_t slot, uintptr_t entity, uintptr_t name_ptr) {
+        auto* base = buf.data() + static_cast<size_t>(slot) * EntityReader::kIdentityStride;
+        std::memcpy(base, &entity, sizeof(entity));
+        const uint64_t np = name_ptr;
+        std::memcpy(base + name_off, &np, sizeof(np));
+    };
+    auto put_name = [&](uintptr_t addr, const char* s) {
+        char buf[64] = {};
+        const size_t n = std::strlen(s);
+        std::memcpy(buf, s, n < sizeof(buf) - 1 ? n : sizeof(buf) - 1);
+        reader.put_bytes(addr, buf, sizeof(buf));
+    };
+    const uint32_t handle_owner = (1u << 15) | 100u;  // indice 100 (Jogador "Fulano")
+    auto put_scene = [&](uintptr_t ent, uintptr_t scene, Vec3 origin, bool dormant) {
+        reader.put<uintptr_t>(ent + scene_off, scene);
+        reader.put<Vec3>(scene + origin_off, origin);
+        reader.put<uint8_t>(scene + dormant_off, dormant ? uint8_t{1} : uint8_t{0});
+    };
+
+    // 0x2000000..: projeteis/granadas/armas (slots 10..15 do chunk0) + deagle no chunk1 (idx 517).
+    // slot 10: projetil HE
+    const uintptr_t he_ent = 0x2000000;
+    set_identity(chunk0_buf, 10, he_ent, 0x4000000);
+    put_name(0x4000000, "hegrenade_projectile");
+    put_scene(he_ent, 0x3000000, {10, 0, 5}, false);
+    reader.put<uint8_t>(he_ent + fo("C_BaseGrenade.m_bIsLive"), 1);
+    reader.put<float>(he_ent + fo("C_BaseGrenade.m_flDetonateTime"), 1005.0f);
+    reader.put<uint32_t>(he_ent + fo("C_BaseGrenade.m_hThrower"), handle_owner);
+    reader.put<float>(he_ent + fo("C_BaseCSGrenadeProjectile.m_flSpawnTime"), 999.5f);
+    reader.put<int32_t>(he_ent + fo("C_BaseCSGrenadeProjectile.m_nBounces"), 2);
+    reader.put<Vec3>(he_ent + velocity_off, Vec3{100, 0, -20});
+
+    // slot 11: flashbang item no chao (owner invalido)
+    const uintptr_t flash_ent = 0x2020000;
+    set_identity(chunk0_buf, 11, flash_ent, 0x4000100);
+    put_name(0x4000100, "weapon_flashbang");
+    put_scene(flash_ent, 0x3010000, {-20, 15, 0}, false);
+    reader.put<uint32_t>(flash_ent + owner_off, EntityHandle::kInvalid);
+
+    // slot 12: AK-47 no chao (owner invalido) com def_index 7
+    const uintptr_t ak_ent = 0x2040000;
+    set_identity(chunk0_buf, 12, ak_ent, 0x4000200);
+    put_name(0x4000200, "weapon_ak47");
+    put_scene(ak_ent, 0x3020000, {50, -30, 0}, false);
+    reader.put<uint32_t>(ak_ent + owner_off, EntityHandle::kInvalid);
+    reader.put<uint16_t>(ak_ent + fo("C_EconEntity.m_AttributeManager") + fo("C_AttributeContainer.m_Item") +
+                             fo("C_EconItemView.m_iItemDefinitionIndex"),
+                         7);
+
+    // slot 13: M4A1-S carregado (owner valido) -> nao e arma no chao
+    const uintptr_t carried_ent = 0x2060000;
+    set_identity(chunk0_buf, 13, carried_ent, 0x4000300);
+    put_name(0x4000300, "weapon_m4a1_silencer");
+    put_scene(carried_ent, 0x3030000, {0, 0, 0}, false);
+    reader.put<uint32_t>(carried_ent + owner_off, handle_owner);
+
+    // slot 14: AWP no chao, dormant
+    const uintptr_t awp_ent = 0x2080000;
+    set_identity(chunk0_buf, 14, awp_ent, 0x4000400);
+    put_name(0x4000400, "weapon_awp");
+    put_scene(awp_ent, 0x3040000, {70, 10, 0}, true);
+    reader.put<uint32_t>(awp_ent + owner_off, EntityHandle::kInvalid);
+
+    // slot 15: entidade de mapa nao entra no WORLD
+    const uintptr_t map_ent = 0x20A0000;
+    set_identity(chunk0_buf, 15, map_ent, 0x4000500);
+    put_name(0x4000500, "func_bomb_target");
+    put_scene(map_ent, 0x3050000, {0, 0, 0}, false);
+
+    // chunk1 slot 5 (indice 517): Deagle no chao
+    const uintptr_t deagle_ent = 0x20C0000;
+    set_identity(chunk1_buf, 5, deagle_ent, 0x4000600);
+    put_name(0x4000600, "weapon_deagle");
+    put_scene(deagle_ent, 0x3060000, {90, 0, 0}, false);
+    reader.put<uint32_t>(deagle_ent + owner_off, EntityHandle::kInvalid);
+
+    reader.put_bytes(chunk0, chunk0_buf.data(), chunk0_buf.size());
+    reader.put_bytes(chunk1, chunk1_buf.data(), chunk1_buf.size());
+    reader.put<uintptr_t>(sys + EntityReader::kChunkArrayOffset, chunk0);
+    reader.put<uintptr_t>(sys + EntityReader::kChunkArrayOffset + sizeof(uintptr_t), chunk1);
+
+    // curtime = 1000.0 em dwGlobalVars+0x30
+    reader.put<uintptr_t>(client + g_global_vars, gv);
+    reader.put<float>(gv + fo("GlobalVars.curtime"), 1000.0f);
+
+    // C_CSGameRules no ponteiro de dwGameRules
+    reader.put<uintptr_t>(client + g_game_rules, gr);
+    reader.put<uint8_t>(gr + fo("C_CSGameRules.m_bFreezePeriod"), 1);
+    reader.put<int32_t>(gr + fo("C_CSGameRules.m_iRoundTime"), 115);
+    reader.put<int32_t>(gr + fo("C_CSGameRules.m_gamePhase"), 2);
+    reader.put<uint8_t>(gr + fo("C_CSGameRules.m_bMapHasBombTarget"), 1);
+    reader.put<uint8_t>(gr + fo("C_CSGameRules.m_bBombPlanted"), 1);
+    reader.put<uint8_t>(gr + fo("C_CSGameRules.m_bBombDropped"), 1);
+    reader.put<int32_t>(gr + fo("C_CSGameRules.m_iRoundWinStatus"), 4);
+
+    // C_PlantedC4 em dwPlantedC4
+    reader.put<uintptr_t>(client + g_planted_c4, c4_ent);
+    reader.put<uint8_t>(c4_ent + fo("C_PlantedC4.m_bBombTicking"), 1);
+    reader.put<int32_t>(c4_ent + fo("C_PlantedC4.m_nBombSite"), 0);
+    reader.put<float>(c4_ent + fo("C_PlantedC4.m_flC4Blow"), 1100.0f);
+    reader.put<float>(c4_ent + fo("C_PlantedC4.m_flTimerLength"), 40.0f);
+    reader.put<uint8_t>(c4_ent + fo("C_PlantedC4.m_bBeingDefused"), 1);
+    reader.put<float>(c4_ent + fo("C_PlantedC4.m_flDefuseLength"), 10.0f);
+    reader.put<float>(c4_ent + fo("C_PlantedC4.m_flDefuseCountDown"), 1105.0f);
+    reader.put<uint8_t>(c4_ent + fo("C_PlantedC4.m_bBombDefused"), 0);
+    reader.put<uint8_t>(c4_ent + fo("C_PlantedC4.m_bCannotBeDefused"), 0);
+    reader.put<uint8_t>(c4_ent + fo("C_PlantedC4.m_bHasExploded"), 0);
+    reader.put<uint8_t>(c4_ent + fo("C_PlantedC4.m_bC4Activated"), 1);
+    reader.put<uint8_t>(c4_ent + fo("C_PlantedC4.m_bTenSecWarning"), 0);
+    reader.put<uint32_t>(c4_ent + fo("C_PlantedC4.m_hBombDefuser"), handle_owner);
+    reader.put<uintptr_t>(c4_ent + scene_off, c4_scene);
+    reader.put<Vec3>(c4_scene + origin_off, Vec3{128, -64, 16});
+
+    EntityReader entities(reader, off, client);
+    check(entities.world_offsets_ok(&err), "world_offsets_ok: " + err);
+    check(entities.offsets_ok(&err), "offsets_ok legado continua valido: " + err);
+
+    const auto ct = entities.read_curtime();
+    check(ct && approx(*ct, 1000.0f), "curtime dwGlobalVars+0x30");
+    const auto rules = entities.read_game_rules();
+    check(rules && rules->valid && rules->freeze_period && rules->round_time == 115 && rules->game_phase == 2 &&
+              rules->map_has_bomb_target && rules->bomb_planted && rules->bomb_dropped && rules->round_win_status == 4,
+          "read_game_rules");
+    const auto c4 = entities.read_c4();
+    check(c4 && c4->present && c4->ticking && c4->being_defused && !c4->defused && !c4->exploded &&
+              !c4->cannot_be_defused && c4->c4_activated && !c4->ten_sec_warning && c4->site == 0 &&
+              std::string(c4->site_label()) == "A" && std::string(c4->state_name()) == "defusing" &&
+              c4->detonating(),
+          "read_c4 flags/site/estado");
+    check(c4 && c4->has_blow_time && approx(c4->blow_time, 1100.0f) && approx(c4->time_left(1000.0f), 100.0f) &&
+              c4->has_timer_length && approx(c4->timer_length, 40.0f) && c4->has_defuse_length &&
+              approx(c4->defuse_length, 10.0f) && c4->has_defuse_countdown &&
+              approx(c4->defuse_left(1000.0f), 105.0f),
+          "read_c4 timers");
+    check(c4 && c4->has_origin && approx(c4->origin.x, 128.0f) && approx(c4->origin.y, -64.0f) &&
+              approx(c4->origin.z, 16.0f) && c4->defuser_entity_index == 100,
+          "read_c4 origem/defuser");
+
+    EntitySnapshot players;
+    PawnEntity defuser;
+    defuser.entity_index = 100;
+    defuser.name = "Fulano";
+    players.players.push_back(defuser);
+
+    WorldSnapshot ws;
+    check(entities.scan_world(ws, &players), "scan_world ok");
+    check(ws.have_curtime && approx(ws.curtime, 1000.0f), "scan_world curtime");
+    check(ws.rules.valid && ws.rules.round_time == 115 && ws.rules.bomb_planted, "scan_world rules");
+    check(ws.c4.present && ws.c4.being_defused && approx(ws.c4.time_left(ws.curtime), 100.0f) &&
+              approx(ws.c4.defuse_left(ws.curtime), 105.0f) && ws.c4.defuser_name == "Fulano",
+          "scan_world C4");
+    check(ws.entities_scanned == 7, "scan_world entities_scanned=7");
+    check(ws.grenades.size() == 2, "scan_world granadas=2");
+    if (ws.grenades.size() == 2) {
+        const auto& g0 = ws.grenades[0];
+        check(g0.entity_index == 10 && g0.projectile && g0.kind == GrenadeKind::HE && g0.live && g0.has_live &&
+                  g0.has_detonate_time && approx(g0.detonate_time, 1005.0f) &&
+                  approx(g0.detonate_left(1000.0f), 5.0f) && g0.thrower_entity_index == 100 &&
+                  g0.thrower_name == "Fulano" && g0.has_spawn_time && approx(g0.spawn_time, 999.5f) &&
+                  g0.has_bounces && g0.bounces == 2 && g0.has_origin && approx(g0.origin.x, 10.0f) &&
+                  g0.has_velocity && approx(g0.velocity.x, 100.0f),
+              "granada projetil HE campos");
+        const auto& g1 = ws.grenades[1];
+        check(g1.entity_index == 11 && !g1.projectile && g1.kind == GrenadeKind::Flashbang &&
+                  g1.designer_name == "weapon_flashbang" && g1.has_origin && approx(g1.origin.x, -20.0f),
+              "granada item flash no chao");
+    }
+    check(ws.ground_weapons.size() == 3, "scan_world armas no chao=3");
+    if (ws.ground_weapons.size() == 3) {
+        const auto& w0 = ws.ground_weapons[0];
+        check(w0.entity_index == 12 && w0.designer_name == "weapon_ak47" && w0.label == "AK-47" &&
+                  w0.def_index == 7 && w0.has_origin && approx(w0.origin.y, -30.0f) && !w0.dormant &&
+                  w0.has_dormant && w0.owner_handle == EntityHandle::kInvalid,
+              "arma AK no chao + def_index");
+        const auto& w1 = ws.ground_weapons[1];
+        check(w1.entity_index == 14 && w1.designer_name == "weapon_awp" && w1.label == "AWP" && w1.dormant &&
+                  w1.has_dormant,
+              "arma AWP dormant");
+        const auto& w2 = ws.ground_weapons[2];
+        check(w2.entity_index == 517 && w2.designer_name == "weapon_deagle" && w2.label == "Deagle",
+              "arma deagle chunk1");
+    }
+
+    const nlohmann::json j = world_to_json(ws);
+    check(j["have_curtime"].get<bool>() && approx(j["curtime"].get<float>(), 1000.0f), "json curtime");
+    check(j["c4"]["site_label"] == "A" && j["c4"]["state"] == "defusing" && j["c4"]["ticking"].get<bool>() &&
+              approx(j["c4"]["time_left"].get<float>(), 100.0f) &&
+              approx(j["c4"]["defuse_left"].get<float>(), 105.0f) && j["c4"]["defuser_name"] == "Fulano",
+          "json c4");
+    check(j["counts"]["grenades"] == 2 && j["counts"]["ground_weapons"] == 3, "json counts");
+    check(j["grenades"][0]["kind"] == "HE" && approx(j["grenades"][0]["detonate_left"].get<float>(), 5.0f),
+          "json granada");
+    check(j["ground_weapons"][0]["label"] == "AK-47" && j["ground_weapons"][0]["def_index"] == 7,
+          "json arma");
+    check(j["rules"]["round_time"] == 115 && j["rules"]["bomb_planted"].get<bool>(), "json rules");
+
+    // JSON com timers mas sem curtime: campos derivados viram null.
+    WorldSnapshot nocur;
+    nocur.c4.present = true;
+    nocur.c4.ticking = true;
+    nocur.c4.has_blow_time = true;
+    nocur.c4.blow_time = 1050.0f;
+    const nlohmann::json jn = world_to_json(nocur);
+    check(jn["curtime"].is_null() && jn["c4"]["time_left"].is_null() && jn["c4"]["blow_time"].is_number(),
+          "json sem curtime usa null");
+
+    // Armor/dormant em read_pawn.
+    const uintptr_t pawn = 0x2400000;
+    const uintptr_t pawn_scene = 0x3400000;
+    reader.put<uint8_t>(pawn + fo("C_BaseEntity.m_iTeamNum"), kTeamT);
+    reader.put<int32_t>(pawn + fo("C_BaseEntity.m_iHealth"), 83);
+    reader.put<uint8_t>(pawn + fo("C_BaseEntity.m_lifeState"), 0);
+    reader.put<uintptr_t>(pawn + scene_off, pawn_scene);
+    reader.put<uint8_t>(pawn_scene + dormant_off, 1);
+    reader.put<int32_t>(pawn + armor_off, 87);
+    const auto pe = entities.read_pawn(pawn, 0, 55, 0, 0);
+    check(pe && pe->health == 83 && pe->alive && pe->has_armor && pe->armor == 87 && pe->has_dormant &&
+              pe->dormant,
+          "read_pawn armor/dormant");
+    reader.put<int32_t>(pawn + armor_off, 250);
+    const auto pe2 = entities.read_pawn(pawn, 0, 55, 0, 0);
+    check(pe2 && !pe2->has_armor, "read_pawn armor fora do range nao confia");
+
+    // Degradacao: dwPlantedC4/dwGlobalVars nulos nao derrubam o scan.
+    reader.put<uintptr_t>(client + g_planted_c4, uintptr_t{0});
+    check(!entities.read_c4().has_value(), "dwPlantedC4 nulo -> sem C4");
+    reader.put<uintptr_t>(client + g_global_vars, uintptr_t{0});
+    check(!entities.read_curtime().has_value(), "dwGlobalVars nulo -> sem curtime");
+    WorldSnapshot ws2;
+    check(entities.scan_world(ws2, nullptr), "scan_world sem C4/curtime");
+    check(!ws2.c4.present && !ws2.have_curtime && ws2.grenades.size() == 2 &&
+              ws2.ground_weapons.size() == 3 && ws2.c4.defuser_name.empty(),
+          "scan_world degrada sem C4/curtime");
+    const nlohmann::json j2 = world_to_json(ws2);
+    check(j2["c4"].is_null() && j2["curtime"].is_null(), "json c4/curtime null");
+
+    // Offsets WORLD ausentes: offsets_ok legado segue valido, world_offsets_ok/scan_world nao.
+    Offsets legacy = off;
+    legacy.globals.erase("dwPlantedC4");
+    legacy.fields.erase("CEntityIdentity.m_designerName");
+    EntityReader legacy_reader(reader, legacy, client);
+    std::string werr;
+    check(legacy_reader.offsets_ok(&err), "offsets_ok legado sobrevive sem campos WORLD");
+    check(!legacy_reader.world_offsets_ok(&werr) && werr.find("dwPlantedC4") != std::string::npos,
+          "world_offsets_ok reporta global ausente");
+    WorldSnapshot ws3;
+    check(!legacy_reader.scan_world(ws3, nullptr), "scan_world falha sem offsets WORLD");
+    Offsets legacy2 = off;
+    legacy2.fields.erase("CEntityIdentity.m_designerName");
+    EntityReader legacy_reader2(reader, legacy2, client);
+    check(!legacy_reader2.world_offsets_ok(&werr) && werr.find("m_designerName") != std::string::npos,
+          "world_offsets_ok reporta campo ausente");
+    WorldSnapshot ws4;
+    check(!legacy_reader2.scan_world(ws4, nullptr), "scan_world falha sem designerName");
+}
+
 // ----------------------------------------------------------- scope / rcs ----
 
 void test_scope_and_rcs() {
@@ -995,6 +1326,7 @@ int main(int argc, char** argv) {
     run("override", test_override_detector);
     run("bones", test_bones_and_mixer);
     run("target", [&] { test_target_selector(src); });
+    run("world", [&] { test_world(src); });
     run("scope", test_scope_and_rcs);
     run("ipc", test_ipc);
     run("stats", test_stats);

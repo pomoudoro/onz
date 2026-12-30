@@ -361,3 +361,39 @@ Verificação: `ctest` 1/1 (9 grupos PASS, inclui `stats` e novos clamps/rebuild
 Limites: a release `v0.2.0` publicada mantém o `latest.json` com BOM e o
 instalador pré-correções (republicar exige novo pacote assinado e decisão sobre
 canal público/autenticado); sem validação ao vivo com input físico nesta rodada.
+
+---
+
+# Lote S2.2 — WORLD + VISUAL (30/12/2026)
+
+Pedido: Tier A #5 — preencher o WORLD do `onz-panel`/`onz-core` com dados reais
+(C4/timer/defuse/site, granadas/armas no chão, regras da rodada) e ampliar o
+VISUAL (armadura, skip dormant, estilo/cor da caixa, distância máxima), mantendo
+o contrato B1 read-only. Detalhes em [docs/panel.md](panel.md) e
+[docs/offsets.md](offsets.md); evidências em [validation.md](validation.md).
+
+| # | Item | Estado | Onde | Verificação |
+|---|---|---|---|---|
+| 1 | Offsets WORLD via pipeline (`GlobalVars.curtime`, `m_designerName` manual; 20 campos client.dll de C4/granadas/gamerules/dormant) | feito | `offsets/builds/27459479/schema_fields.json`, `offsets.json`, `tools/build_offsets.py` | `build_offsets.py --verify --quiet`: 19 globais + 71 campos OK |
+| 2 | Leitura WORLD no core (`WorldSnapshot`, `read_curtime`, `read_c4`, `read_game_rules`, `scan_world`, `designer_name` no walk, armor/dormant em `read_pawn`) | feito | `src/core/entities/entities.{hpp,cpp}` | grupo `world` em `onz_tests`; dry-run ao vivo (542 entidades, 22 armas no chão, curtime avançando, 0 falhas) |
+| 3 | Status IPC publica `world` (200 ms) e `local.armor/dormant`; offsets WORLD ausentes degradam sem quebrar o core | feito | `src/core/main.cpp` | `status` via pipe em CS2 real; `world: null` no fim da sessão; teste de fallback sem offsets WORLD |
+| 4 | Aba WORLD real no painel (regras, C4/timer/defuse/site, granadas, armas no chão, sessão), fonte IPC ou leitura local read-only | feito | `src/panel/menu.cpp`, `src/panel/main.cpp`, `src/panel/panel_state.hpp` | build + fallback `local_world`; sem dados simulados |
+| 5 | Overlay WORLD (marcador C4, HUD do timer no topo, granadas/projéteis com countdown, armas com label/distância) e HUD `world:` | feito | `src/panel/esp.{hpp,cpp}`, `src/panel/main.cpp` | `draw_esp` com `EspFrame.world`; toggles runtime-only na aba WORLD |
+| 6 | VISUAL: barra/label de armadura, ocultar dormant, distância máxima, 3 estilos de caixa, cor personalizada | feito | `src/panel/panel_state.hpp`, `esp.{hpp,cpp}`, `menu.cpp` | `box_style` 0/1/2 e `corner_box`/`dashed_rect`; armadura por `C_CSPlayerPawn.m_ArmorValue` |
+| 7 | Testes, docs e hardening | feito | `tests/core_tests.cpp`, `docs/{panel,offsets,validation,checklist-melhorias}.md`, `README.md` | `ctest` 1/1; `onz_tests` 10 grupos PASS; hardening `--static-only` **clean** (51 fontes) |
+
+## Notas do lote S2.2
+
+- **Read-only mantido:** nenhum novo import/API de escrita; o WORLD só usa
+  `ReadProcessMemory` sobre `dwEntityList` (walk em bloco), `dwGlobalVars`,
+  `dwGameRules`, `dwPlantedC4` e campos promovidos no `offsets.json`.
+- **C4/timer:** `curtime` vem de `dwGlobalVars+0x30`; `time_left`/`defuse_left`
+  viram `null` no JSON se `curtime`/campos faltarem. `dwGameRules` é lido sempre
+  pelo ponteiro global; `dwPlantedC4` nulo = sem C4.
+- **Granadas/armas:** classificadas por `m_designerName`; armas no chão exigem
+  `weapon_*` e `m_hOwnerEntity` inválido; projéteis entram sempre; itens com
+  owner válido são ignorados.
+- **Limites:** a partida observada não tinha C4 plantada (`m_bMapHasBombTarget=0`,
+  `dwPlantedC4` nulo) nem granadas/dormant=1; C4/defuse/granadas/dormant foram
+  validados por schema + teste sintético `world`. Input físico (Tier S #2),
+  inventário/economia/radar e republicação da release `v0.2.0` seguem pendentes.

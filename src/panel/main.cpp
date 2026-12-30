@@ -255,6 +255,10 @@ int cmd_panel(const PanelArgs& args) {
     std::unique_ptr<Attachment> att;
     std::unique_ptr<UsermodeReader> reader;
     std::unique_ptr<EntityReader> entities;
+    WorldSnapshot world_cache;
+    ULONGLONG last_world_scan = 0;
+    bool have_world = false;
+    bool world_offsets_ok = false;
     std::string attach_err;
     ULONGLONG last_attach_try = 0;
     ULONGLONG last_alive_check = 0;
@@ -294,6 +298,11 @@ int cmd_panel(const PanelArgs& args) {
         ui.attached = false;
         ui.game_pid = 0;
         ui.game_build = 0;
+        ui.local_world = nullptr;
+        world_cache = WorldSnapshot{};
+        have_world = false;
+        last_world_scan = 0;
+        world_offsets_ok = false;
         sign_on = -1;
         ui.sign_on = -1;
         selector.reset();
@@ -328,6 +337,15 @@ int cmd_panel(const PanelArgs& args) {
             log_error("ERRO: " + attach_err);
             return false;
         }
+        std::string werr;
+        world_offsets_ok = e->world_offsets_ok(&werr);
+        if (!world_offsets_ok) {
+            log_warn("jogo ......... offsets WORLD ausentes/parciais: " + werr + " (overlay WORLD desativado)");
+        }
+        world_cache = WorldSnapshot{};
+        have_world = false;
+        last_world_scan = 0;
+        ui.local_world = nullptr;
         att = std::move(a);
         reader = std::move(r);
         entities = std::move(e);
@@ -336,7 +354,7 @@ int cmd_panel(const PanelArgs& args) {
         ui.game_pid = att->process.pid();
         ui.game_build = att->meta.build;
         last_state_check = 0;
-        log_info(fmt("jogo ......... cs2 pid %lu build %d (leitura read-only para o ESP; Ctrl+C encerra)",
+        log_info(fmt("jogo ......... cs2 pid %lu build %d (leitura read-only para o ESP/WORLD; Ctrl+C encerra)",
                      ui.game_pid, ui.game_build));
         return true;
     };
@@ -601,6 +619,15 @@ int cmd_panel(const PanelArgs& args) {
             const bool have_angles = read_view_angles(*reader, att->offsets, att->client.base, view_angles);
             EntitySnapshot snap;
             const bool have_players = entities->scan_players(snap);
+            if (world_offsets_ok && (last_world_scan == 0 || now - last_world_scan >= 250)) {
+                last_world_scan = now;
+                WorldSnapshot w;
+                if (entities->scan_world(w, have_players ? &snap : nullptr)) {
+                    world_cache = std::move(w);
+                    have_world = true;
+                    ui.local_world = world_to_json(world_cache);
+                }
+            }
             const PawnEntity* local = have_players ? snap.local() : nullptr;
 
             bool have_weapon = false;
@@ -640,6 +667,7 @@ int cmd_panel(const PanelArgs& args) {
             ef.target = &target_view;
             ef.fov_deg = eff_tcfg.fov_deg;
             ef.weapon_label = weapon_label;
+            ef.world = have_world ? &world_cache : nullptr;
             const bool drew = draw_esp(ef, ui.vis);
 
             if (ui.vis.show_hud) {
@@ -662,13 +690,34 @@ int cmd_panel(const PanelArgs& args) {
                                        game_fg ? "sim" : "nao"),
                                    hud_normal()});
                     if (local) {
-                        hud.push_back({fmt("local: %s hp=%d  arma=%s  scoped=%s  zoom=%d  shots=%d  recoil=%.2f  acc=%.4f",
-                                           team_side_name(local->team), local->health, weapon_label.c_str(),
-                                           ws.is_scoped ? "sim" : "nao", ws.zoom_level, ws.shots_fired,
-                                           ws.recoil_index_float, ws.accuracy_penalty),
+                        const std::string armor_txt =
+                            local->has_armor ? fmt(" armor=%d", local->armor) : std::string();
+                        hud.push_back({fmt("local: %s hp=%d%s  arma=%s  scoped=%s  zoom=%d  shots=%d  recoil=%.2f  acc=%.4f",
+                                           team_side_name(local->team), local->health, armor_txt.c_str(),
+                                           weapon_label.c_str(), ws.is_scoped ? "sim" : "nao", ws.zoom_level,
+                                           ws.shots_fired, ws.recoil_index_float, ws.accuracy_penalty),
                                        hud_normal()});
                     } else {
                         hud.push_back({"local: pawn local nao encontrado no snapshot", hud_dim()});
+                    }
+                    if (have_world) {
+                        const auto& w = world_cache;
+                        if (w.c4.present) {
+                            std::string c4_txt = fmt("C4 [%s] %s", w.c4.site_label(), w.c4.state_name());
+                            if (w.c4.ticking && w.c4.has_blow_time && w.have_curtime) {
+                                c4_txt += fmt(" %.1fs", std::max(0.0f, w.c4.time_left(w.curtime)));
+                            }
+                            if (w.c4.being_defused && w.c4.has_defuse_countdown && w.have_curtime) {
+                                c4_txt += fmt(" defuse %.1fs", std::max(0.0f, w.c4.defuse_left(w.curtime)));
+                            }
+                            hud.push_back({fmt("world: %s  granadas=%zu  armas=%zu", c4_txt.c_str(),
+                                               w.grenades.size(), w.ground_weapons.size()),
+                                           w.c4.detonating() ? hud_hot() : hud_ok()});
+                        } else {
+                            hud.push_back({fmt("world: sem C4 plantada  granadas=%zu  armas_no_chao=%zu  entidades=%d",
+                                               w.grenades.size(), w.ground_weapons.size(), w.entities_scanned),
+                                           hud_normal()});
+                        }
                     }
                     if (target_view.valid) {
                         const auto& t = target_view.target;

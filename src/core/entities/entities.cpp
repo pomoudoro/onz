@@ -3,6 +3,7 @@
 #include "core/common.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 namespace onz {
@@ -40,10 +41,269 @@ constexpr const char* kFieldRecoilIndexFloat = "C_CSWeaponBase.m_flRecoilIndex";
 constexpr const char* kFieldZoomLevel = "C_CSWeaponBaseGun.m_zoomLevel";
 constexpr const char* kFieldMyWeapons = "CPlayer_WeaponServices.m_hMyWeapons";
 constexpr const char* kFieldVelocity = "C_BaseEntity.m_vecAbsVelocity";
+constexpr const char* kFieldArmor = "C_CSPlayerPawn.m_ArmorValue";
+constexpr const char* kFieldDormant = "CGameSceneNode.m_bDormant";
+constexpr const char* kFieldOwnerHandle = "C_BaseEntity.m_hOwnerEntity";
+constexpr const char* kFieldDesignerName = "CEntityIdentity.m_designerName";
+constexpr const char* kFieldCurtime = "GlobalVars.curtime";
+
+// WORLD (S2.2) — todos de schema client.dll build 27459479 (ver offsets.json).
+constexpr const char* kFieldC4Ticking = "C_PlantedC4.m_bBombTicking";
+constexpr const char* kFieldC4Site = "C_PlantedC4.m_nBombSite";
+constexpr const char* kFieldC4Blow = "C_PlantedC4.m_flC4Blow";
+constexpr const char* kFieldC4TimerLength = "C_PlantedC4.m_flTimerLength";
+constexpr const char* kFieldC4BeingDefused = "C_PlantedC4.m_bBeingDefused";
+constexpr const char* kFieldC4DefuseLength = "C_PlantedC4.m_flDefuseLength";
+constexpr const char* kFieldC4DefuseCountDown = "C_PlantedC4.m_flDefuseCountDown";
+constexpr const char* kFieldC4Defused = "C_PlantedC4.m_bBombDefused";
+constexpr const char* kFieldC4Defuser = "C_PlantedC4.m_hBombDefuser";
+constexpr const char* kFieldC4CannotDefuse = "C_PlantedC4.m_bCannotBeDefused";
+constexpr const char* kFieldC4Exploded = "C_PlantedC4.m_bHasExploded";
+constexpr const char* kFieldC4Activated = "C_PlantedC4.m_bC4Activated";
+constexpr const char* kFieldC4TenSec = "C_PlantedC4.m_bTenSecWarning";
+constexpr const char* kFieldGrenadeIsLive = "C_BaseGrenade.m_bIsLive";
+constexpr const char* kFieldGrenadeDetonate = "C_BaseGrenade.m_flDetonateTime";
+constexpr const char* kFieldGrenadeThrower = "C_BaseGrenade.m_hThrower";
+constexpr const char* kFieldProjectileSpawn = "C_BaseCSGrenadeProjectile.m_flSpawnTime";
+constexpr const char* kFieldProjectileBounces = "C_BaseCSGrenadeProjectile.m_nBounces";
+constexpr const char* kFieldSmokeEffect = "C_SmokeGrenadeProjectile.m_bDidSmokeEffect";
+constexpr const char* kFieldRulesFreeze = "C_CSGameRules.m_bFreezePeriod";
+constexpr const char* kFieldRulesRoundTime = "C_CSGameRules.m_iRoundTime";
+constexpr const char* kFieldRulesGamePhase = "C_CSGameRules.m_gamePhase";
+constexpr const char* kFieldRulesMapBomb = "C_CSGameRules.m_bMapHasBombTarget";
+constexpr const char* kFieldRulesBombPlanted = "C_CSGameRules.m_bBombPlanted";
+constexpr const char* kFieldRulesBombDropped = "C_CSGameRules.m_bBombDropped";
+constexpr const char* kFieldRulesRoundWin = "C_CSGameRules.m_iRoundWinStatus";
 
 bool is_player_team(uint8_t team) noexcept { return team == 2 || team == 3; }
 
+std::string lower_ascii(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (const char c : s) {
+        out.push_back(c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c);
+    }
+    return out;
+}
+
+struct WorldEntityCommon {
+    uintptr_t scene = 0;
+    Vec3 origin{};
+    bool has_origin = false;
+    Vec3 velocity{};
+    bool has_velocity = false;
+    bool dormant = false;
+    bool has_dormant = false;
+};
+
+bool plausible_vec(const Vec3& v) noexcept {
+    return v.finite() && std::fabs(v.x) <= 100000.0f && std::fabs(v.y) <= 100000.0f &&
+           std::fabs(v.z) <= 100000.0f;
+}
+
+nlohmann::json vec3_json(const Vec3& v) { return nlohmann::json::array({v.x, v.y, v.z}); }
+
 }  // namespace
+
+// ---------------------------------------------------------------- WORLD ----
+
+const char* grenade_kind_name(GrenadeKind kind) noexcept {
+    switch (kind) {
+        case GrenadeKind::HE: return "HE";
+        case GrenadeKind::Flashbang: return "Flash";
+        case GrenadeKind::Smoke: return "Smoke";
+        case GrenadeKind::Molotov: return "Molotov";
+        case GrenadeKind::Decoy: return "Decoy";
+        default: return "?";
+    }
+}
+
+GrenadeKind grenade_kind_from_name(std::string_view designer_name) noexcept {
+    const std::string s = lower_ascii(designer_name);
+    if (s.find("hegrenade") != std::string::npos || s.find("he_grenade") != std::string::npos) return GrenadeKind::HE;
+    if (s.find("flashbang") != std::string::npos || s.find("flash") != std::string::npos) return GrenadeKind::Flashbang;
+    if (s.find("smoke") != std::string::npos) return GrenadeKind::Smoke;
+    if (s.find("molotov") != std::string::npos || s.find("incendiary") != std::string::npos ||
+        s.find("incgrenade") != std::string::npos) {
+        return GrenadeKind::Molotov;
+    }
+    if (s.find("decoy") != std::string::npos) return GrenadeKind::Decoy;
+    return GrenadeKind::Unknown;
+}
+
+namespace {
+
+bool starts_with(std::string_view s, std::string_view prefix) noexcept {
+    return s.size() >= prefix.size() && s.substr(0, prefix.size()) == prefix;
+}
+
+bool contains(std::string_view s, std::string_view needle) noexcept {
+    return s.find(needle) != std::string_view::npos;
+}
+
+}  // namespace
+
+bool is_grenade_item_name(std::string_view designer_name) noexcept {
+    const std::string s = lower_ascii(designer_name);
+    return starts_with(s, "weapon_") && grenade_kind_from_name(s) != GrenadeKind::Unknown;
+}
+
+bool is_grenade_projectile_name(std::string_view designer_name) noexcept {
+    const std::string s = lower_ascii(designer_name);
+    return contains(s, "projectile") && grenade_kind_from_name(s) != GrenadeKind::Unknown;
+}
+
+bool is_ground_weapon_designer_name(std::string_view designer_name) noexcept {
+    const std::string s = lower_ascii(designer_name);
+    if (!starts_with(s, "weapon_")) return false;
+    if (s == "weapon_c4") return false;
+    if (is_grenade_item_name(s)) return false;
+    return true;
+}
+
+std::string weapon_label_from_designer_name(std::string_view designer_name) {
+    const std::string s = lower_ascii(designer_name);
+    const std::string key = starts_with(s, "weapon_") ? s.substr(7) : s;
+    static const std::pair<const char*, const char*> kLabels[] = {
+        {"ak47", "AK-47"},       {"m4a1_silencer", "M4A1-S"}, {"m4a1", "M4A4"},       {"awp", "AWP"},
+        {"ssg08", "SSG 08"},     {"deagle", "Deagle"},        {"glock", "Glock-18"},  {"usp_silencer", "USP-S"},
+        {"hkp2000", "P2000"},    {"p2000", "P2000"},          {"mp9", "MP9"},         {"mp7", "MP7"},
+        {"mp5sd", "MP5-SD"},     {"ump45", "UMP-45"},         {"p90", "P90"},         {"bizon", "PP-Bizon"},
+        {"mac10", "MAC-10"},     {"galilar", "Galil AR"},     {"famas", "FAMAS"},     {"aug", "AUG"},
+        {"sg556", "SG 553"},     {"m249", "M249"},            {"negev", "Negev"},     {"nova", "Nova"},
+        {"xm1014", "XM1014"},    {"mag7", "MAG-7"},           {"sawedoff", "Sawed-Off"}, {"g3sg1", "G3SG1"},
+        {"scar20", "SCAR-20"},   {"knife", "Knife"},          {"knife_t", "Knife"},   {"bayonet", "Bayonet"},
+        {"taser", "Zeus x27"},   {"c4", "C4"},
+    };
+    for (const auto& [k, label] : kLabels) {
+        if (key == k) return label;
+    }
+    return std::string(designer_name);
+}
+
+float WorldC4::time_left(float curtime) const noexcept {
+    if (!has_blow_time) return 0.0f;
+    return blow_time - curtime;
+}
+
+float WorldC4::defuse_left(float curtime) const noexcept {
+    if (!has_defuse_countdown) return 0.0f;
+    return defuse_countdown - curtime;
+}
+
+const char* WorldC4::site_label() const noexcept {
+    switch (site) {
+        case 0: return "A";
+        case 1: return "B";
+        default: return "?";
+    }
+}
+
+const char* WorldC4::state_name() const noexcept {
+    if (!present) return "none";
+    if (defused) return "defused";
+    if (exploded) return "exploded";
+    if (ticking) return being_defused ? "defusing" : "planted";
+    return "inactive";
+}
+
+float WorldGrenade::detonate_left(float curtime) const noexcept {
+    if (!has_detonate_time) return 0.0f;
+    return detonate_time - curtime;
+}
+
+nlohmann::json world_to_json(const WorldSnapshot& w) {
+    using nlohmann::json;
+    json out = json::object();
+    out["have_curtime"] = w.have_curtime;
+    out["curtime"] = w.have_curtime ? json(w.curtime) : json(nullptr);
+    out["entities_scanned"] = w.entities_scanned;
+    if (w.rules.valid) {
+        out["rules"] = json{{"valid", true},
+                            {"freeze_period", w.rules.freeze_period},
+                            {"round_time", w.rules.round_time},
+                            {"game_phase", w.rules.game_phase},
+                            {"map_has_bomb_target", w.rules.map_has_bomb_target},
+                            {"bomb_planted", w.rules.bomb_planted},
+                            {"bomb_dropped", w.rules.bomb_dropped},
+                            {"round_win_status", w.rules.round_win_status}};
+    } else {
+        out["rules"] = nullptr;
+    }
+    if (w.c4.present) {
+        json c4 = json{{"present", true},
+                       {"ticking", w.c4.ticking},
+                       {"defused", w.c4.defused},
+                       {"exploded", w.c4.exploded},
+                       {"cannot_be_defused", w.c4.cannot_be_defused},
+                       {"c4_activated", w.c4.c4_activated},
+                       {"ten_sec_warning", w.c4.ten_sec_warning},
+                       {"being_defused", w.c4.being_defused},
+                       {"site", w.c4.site},
+                       {"site_label", w.c4.site_label()},
+                       {"state", w.c4.state_name()},
+                       {"detonating", w.c4.detonating()},
+                       {"dormant", w.c4.dormant},
+                       {"has_dormant", w.c4.has_dormant},
+                       {"origin", w.c4.has_origin ? vec3_json(w.c4.origin) : json(nullptr)},
+                       {"has_origin", w.c4.has_origin},
+                       {"defuser_handle", w.c4.defuser_handle},
+                       {"defuser_entity_index", w.c4.defuser_entity_index},
+                       {"defuser_name", w.c4.defuser_name}};
+        c4["blow_time"] = w.c4.has_blow_time ? json(w.c4.blow_time) : json(nullptr);
+        c4["timer_length"] = w.c4.has_timer_length ? json(w.c4.timer_length) : json(nullptr);
+        c4["defuse_length"] = w.c4.has_defuse_length ? json(w.c4.defuse_length) : json(nullptr);
+        c4["defuse_countdown"] = w.c4.has_defuse_countdown ? json(w.c4.defuse_countdown) : json(nullptr);
+        c4["time_left"] = (w.c4.has_blow_time && w.have_curtime) ? json(w.c4.time_left(w.curtime)) : json(nullptr);
+        c4["defuse_left"] =
+            (w.c4.has_defuse_countdown && w.have_curtime) ? json(w.c4.defuse_left(w.curtime)) : json(nullptr);
+        out["c4"] = std::move(c4);
+    } else {
+        out["c4"] = nullptr;
+    }
+    json grenades = json::array();
+    for (const auto& g : w.grenades) {
+        json jg = json{{"entity_index", g.entity_index},
+                       {"designer_name", g.designer_name},
+                       {"kind", grenade_kind_name(g.kind)},
+                       {"projectile", g.projectile},
+                       {"origin", g.has_origin ? vec3_json(g.origin) : json(nullptr)},
+                       {"has_origin", g.has_origin},
+                       {"velocity", g.has_velocity ? vec3_json(g.velocity) : json(nullptr)},
+                       {"has_velocity", g.has_velocity},
+                       {"dormant", g.dormant},
+                       {"has_dormant", g.has_dormant},
+                       {"live", g.live},
+                       {"has_live", g.has_live},
+                       {"spawn_time", g.has_spawn_time ? json(g.spawn_time) : json(nullptr)},
+                       {"bounces", g.has_bounces ? json(g.bounces) : json(nullptr)},
+                       {"smoke_effect", g.has_smoke_effect ? json(g.smoke_effect) : json(nullptr)},
+                       {"thrower_handle", g.thrower_handle},
+                       {"thrower_entity_index", g.thrower_entity_index},
+                       {"thrower_name", g.thrower_name},
+                       {"def_index", g.def_index}};
+        jg["detonate_time"] = g.has_detonate_time ? json(g.detonate_time) : json(nullptr);
+        jg["detonate_left"] =
+            (g.has_detonate_time && w.have_curtime) ? json(g.detonate_left(w.curtime)) : json(nullptr);
+        grenades.push_back(std::move(jg));
+    }
+    out["grenades"] = std::move(grenades);
+    json weapons = json::array();
+    for (const auto& wp : w.ground_weapons) {
+        weapons.push_back(json{{"entity_index", wp.entity_index},
+                               {"designer_name", wp.designer_name},
+                               {"label", wp.label},
+                               {"def_index", wp.def_index},
+                               {"origin", wp.has_origin ? vec3_json(wp.origin) : json(nullptr)},
+                               {"has_origin", wp.has_origin},
+                               {"dormant", wp.dormant},
+                               {"has_dormant", wp.has_dormant},
+                               {"owner_handle", wp.owner_handle}});
+    }
+    out["ground_weapons"] = std::move(weapons);
+    out["counts"] = json{{"grenades", w.grenades.size()}, {"ground_weapons", w.ground_weapons.size()}};
+    return out;
+}
 
 const std::vector<BoneLink>& skeleton_links() {
     static const std::vector<BoneLink> links = {
@@ -134,6 +394,34 @@ bool EntityReader::offsets_ok(std::string* err) const {
     return true;
 }
 
+bool EntityReader::world_offsets_ok(std::string* err) const {
+    auto need_global = [&](const char* name) {
+        if (offsets_.global_offset(name) == kMissing) {
+            if (err) *err = fmt("global ausente: %s", name);
+            return false;
+        }
+        return true;
+    };
+    auto need_field = [&](const char* name) {
+        if (offsets_.field_offset(name) == kMissing) {
+            if (err) *err = fmt("campo ausente: %s", name);
+            return false;
+        }
+        return true;
+    };
+    if (!need_global("dwEntityList") || !need_global("dwGlobalVars") || !need_global("dwGameRules") ||
+        !need_global("dwPlantedC4")) {
+        return false;
+    }
+    for (const char* f : {kFieldScene, kFieldOrigin, kFieldDormant, kFieldOwnerHandle, kFieldDesignerName,
+                          kFieldCurtime, kFieldC4Ticking, kFieldC4Site, kFieldC4Blow, kFieldC4TimerLength,
+                          kFieldC4BeingDefused, kFieldC4DefuseLength, kFieldC4DefuseCountDown, kFieldC4Defused,
+                          kFieldC4Defuser}) {
+        if (!need_field(f)) return false;
+    }
+    return true;
+}
+
 uintptr_t EntityReader::system() const {
     const uint32_t off = offsets_.global_offset("dwEntityList");
     if (off == kMissing) return 0;
@@ -172,6 +460,14 @@ ChunkWalkResult EntityReader::walk_all() const {
     constexpr size_t kBlockSize = static_cast<size_t>(kSlotsPerChunk) * kIdentityStride;
     std::vector<uint8_t> block;
     block.reserve(kBlockSize);
+    const uint32_t name_off = offsets_.field_offset(kFieldDesignerName);
+
+    auto read_name = [&](uintptr_t identity) -> std::string {
+        if (name_off == kMissing || !plausible(identity)) return {};
+        const auto np = reader_.read_pointer(identity + name_off);
+        if (!np || !plausible(*np)) return {};
+        return trim(reader_.read_cstring(*np, 96));
+    };
 
     for (uint32_t ci = 0; ci < kChunkCount; ++ci) {
         const auto chunk =
@@ -188,8 +484,13 @@ ChunkWalkResult EntityReader::walk_all() const {
                 std::memcpy(&raw_entity, block.data() + static_cast<size_t>(slot) * kIdentityStride, sizeof(raw_entity));
                 const uintptr_t entity = static_cast<uintptr_t>(raw_entity);
                 if (!plausible(entity)) continue;
-                out.entries.push_back({ci * kSlotsPerChunk + slot,
-                                       *chunk + static_cast<uintptr_t>(slot) * kIdentityStride, entity});
+                const uintptr_t identity = *chunk + static_cast<uintptr_t>(slot) * kIdentityStride;
+                EntityEntry entry;
+                entry.index = ci * kSlotsPerChunk + slot;
+                entry.identity = identity;
+                entry.entity = entity;
+                entry.designer_name = read_name(identity);
+                out.entries.push_back(std::move(entry));
             }
         }
         if (!bulk_ok) {
@@ -197,7 +498,12 @@ ChunkWalkResult EntityReader::walk_all() const {
                 const uintptr_t identity = *chunk + static_cast<uintptr_t>(slot) * kIdentityStride;
                 const auto entity = reader_.read_pointer(identity);
                 if (!entity || !plausible(*entity)) continue;
-                out.entries.push_back({ci * kSlotsPerChunk + slot, identity, *entity});
+                EntityEntry entry;
+                entry.index = ci * kSlotsPerChunk + slot;
+                entry.identity = identity;
+                entry.entity = *entity;
+                entry.designer_name = read_name(identity);
+                out.entries.push_back(std::move(entry));
             }
         }
     }
@@ -243,6 +549,21 @@ std::optional<PawnEntity> EntityReader::read_pawn(uintptr_t pawn, uintptr_t cont
                     out.has_origin = true;
                 }
             }
+            const uint32_t dormant_off = offsets_.field_offset(kFieldDormant);
+            if (dormant_off != kMissing) {
+                if (const auto d = reader_.read<uint8_t>(*scene + dormant_off)) {
+                    out.dormant = (*d != 0);
+                    out.has_dormant = true;
+                }
+            }
+        }
+    }
+
+    const uint32_t armor_off = offsets_.field_offset(kFieldArmor);
+    if (armor_off != kMissing) {
+        if (const auto armor = reader_.read<int32_t>(pawn + armor_off); armor && *armor >= 0 && *armor <= 100) {
+            out.armor = *armor;
+            out.has_armor = true;
         }
     }
 
@@ -528,6 +849,299 @@ std::optional<Vec3> EntityReader::read_eye(uintptr_t pawn) const {
         }
     }
     return *origin + vo;
+}
+
+std::optional<float> EntityReader::read_curtime() const {
+    const uint32_t gv_off = offsets_.global_offset("dwGlobalVars");
+    const uint32_t ct_off = offsets_.field_offset(kFieldCurtime);
+    if (gv_off == kMissing || ct_off == kMissing) return std::nullopt;
+    const auto gv = reader_.read_pointer(client_base_ + gv_off);
+    if (!gv || !plausible(*gv)) return std::nullopt;
+    const auto t = reader_.read<float>(*gv + ct_off);
+    if (!t || !std::isfinite(*t) || *t < 0.0f || *t > 1.0e9f) return std::nullopt;
+    return *t;
+}
+
+std::optional<std::string> EntityReader::read_designer_name(uintptr_t identity) const {
+    const uint32_t off = offsets_.field_offset(kFieldDesignerName);
+    if (off == kMissing || !plausible(identity)) return std::nullopt;
+    const auto p = reader_.read_pointer(identity + off);
+    if (!p || !plausible(*p)) return std::nullopt;
+    std::string s = trim(reader_.read_cstring(*p, 96));
+    if (s.empty()) return std::nullopt;
+    return s;
+}
+
+std::optional<WorldC4> EntityReader::read_c4() const {
+    const uint32_t planted_off = offsets_.global_offset("dwPlantedC4");
+    const uint32_t scene_off = offsets_.field_offset(kFieldScene);
+    const uint32_t origin_off = offsets_.field_offset(kFieldOrigin);
+    const uint32_t dormant_off = offsets_.field_offset(kFieldDormant);
+    if (planted_off == kMissing || scene_off == kMissing || origin_off == kMissing) return std::nullopt;
+    const auto ptr = reader_.read_pointer(client_base_ + planted_off);
+    if (!ptr || !plausible(*ptr)) return std::nullopt;
+    const uintptr_t ent = *ptr;
+
+    WorldC4 out;
+    out.present = true;
+    out.entity = ent;
+
+    auto read_flag = [&](const char* field, bool& dst) {
+        const uint32_t off = offsets_.field_offset(field);
+        if (off == kMissing) return;
+        if (const auto v = reader_.read<uint8_t>(ent + off)) dst = (*v != 0);
+    };
+    auto read_float_field = [&](const char* field, float& dst, bool& has) {
+        const uint32_t off = offsets_.field_offset(field);
+        if (off == kMissing) return;
+        if (const auto v = reader_.read<float>(ent + off); v && std::isfinite(*v)) {
+            dst = *v;
+            has = true;
+        }
+    };
+
+    read_flag(kFieldC4Ticking, out.ticking);
+    read_flag(kFieldC4Defused, out.defused);
+    read_flag(kFieldC4Exploded, out.exploded);
+    read_flag(kFieldC4CannotDefuse, out.cannot_be_defused);
+    read_flag(kFieldC4Activated, out.c4_activated);
+    read_flag(kFieldC4TenSec, out.ten_sec_warning);
+    read_flag(kFieldC4BeingDefused, out.being_defused);
+    if (const uint32_t site_off = offsets_.field_offset(kFieldC4Site); site_off != kMissing) {
+        if (const auto site = reader_.read<int32_t>(ent + site_off); site && *site >= -1 && *site <= 1) {
+            out.site = *site;
+        }
+    }
+    read_float_field(kFieldC4Blow, out.blow_time, out.has_blow_time);
+    read_float_field(kFieldC4TimerLength, out.timer_length, out.has_timer_length);
+    read_float_field(kFieldC4DefuseLength, out.defuse_length, out.has_defuse_length);
+    read_float_field(kFieldC4DefuseCountDown, out.defuse_countdown, out.has_defuse_countdown);
+    if (const uint32_t defuser_off = offsets_.field_offset(kFieldC4Defuser); defuser_off != kMissing) {
+        if (const auto raw = reader_.read<uint32_t>(ent + defuser_off)) {
+            out.defuser_handle = *raw;
+            const EntityHandle h{*raw};
+            if (h.valid()) out.defuser_entity_index = static_cast<int>(h.index());
+        }
+    }
+
+    if (const auto scene = reader_.read_pointer(ent + scene_off); scene && plausible(*scene)) {
+        out.scene = *scene;
+        if (const auto origin = reader_.read<Vec3>(*scene + origin_off); origin && plausible_vec(*origin)) {
+            out.origin = *origin;
+            out.has_origin = true;
+        }
+        if (dormant_off != kMissing) {
+            if (const auto d = reader_.read<uint8_t>(*scene + dormant_off)) {
+                out.dormant = (*d != 0);
+                out.has_dormant = true;
+            }
+        }
+    }
+    return out;
+}
+
+std::optional<WorldRules> EntityReader::read_game_rules() const {
+    const uint32_t gr_off = offsets_.global_offset("dwGameRules");
+    if (gr_off == kMissing) return std::nullopt;
+    const auto ptr = reader_.read_pointer(client_base_ + gr_off);
+    if (!ptr || !plausible(*ptr)) return std::nullopt;
+    const uintptr_t gr = *ptr;
+
+    WorldRules out;
+    out.valid = true;
+    auto read_flag = [&](const char* field, bool& dst) {
+        const uint32_t off = offsets_.field_offset(field);
+        if (off == kMissing) return;
+        if (const auto v = reader_.read<uint8_t>(gr + off)) dst = (*v != 0);
+    };
+    auto read_int = [&](const char* field, int& dst) {
+        const uint32_t off = offsets_.field_offset(field);
+        if (off == kMissing) return;
+        if (const auto v = reader_.read<int32_t>(gr + off)) dst = *v;
+    };
+    read_flag(kFieldRulesFreeze, out.freeze_period);
+    read_int(kFieldRulesRoundTime, out.round_time);
+    read_int(kFieldRulesGamePhase, out.game_phase);
+    read_flag(kFieldRulesMapBomb, out.map_has_bomb_target);
+    read_flag(kFieldRulesBombPlanted, out.bomb_planted);
+    read_flag(kFieldRulesBombDropped, out.bomb_dropped);
+    read_int(kFieldRulesRoundWin, out.round_win_status);
+    return out;
+}
+
+bool EntityReader::scan_world(WorldSnapshot& out, const EntitySnapshot* players) const {
+    out = WorldSnapshot{};
+    if (const auto t = read_curtime()) {
+        out.have_curtime = true;
+        out.curtime = *t;
+    }
+    if (const auto rules = read_game_rules()) out.rules = *rules;
+    if (const auto c4 = read_c4()) out.c4 = *c4;
+
+    const uint32_t scene_off = offsets_.field_offset(kFieldScene);
+    const uint32_t origin_off = offsets_.field_offset(kFieldOrigin);
+    const uint32_t dormant_off = offsets_.field_offset(kFieldDormant);
+    const uint32_t owner_off = offsets_.field_offset(kFieldOwnerHandle);
+    const uint32_t velocity_off = offsets_.field_offset(kFieldVelocity);
+    const uint32_t name_off = offsets_.field_offset(kFieldDesignerName);
+    const uint32_t is_live_off = offsets_.field_offset(kFieldGrenadeIsLive);
+    const uint32_t detonate_off = offsets_.field_offset(kFieldGrenadeDetonate);
+    const uint32_t thrower_off = offsets_.field_offset(kFieldGrenadeThrower);
+    const uint32_t spawn_off = offsets_.field_offset(kFieldProjectileSpawn);
+    const uint32_t bounces_off = offsets_.field_offset(kFieldProjectileBounces);
+    const uint32_t smoke_off = offsets_.field_offset(kFieldSmokeEffect);
+    const uint32_t attr_off = offsets_.field_offset(kFieldAttrManager);
+    const uint32_t item_off = offsets_.field_offset(kFieldAttrItem);
+    const uint32_t def_off = offsets_.field_offset(kFieldItemDefIndex);
+
+    if (name_off == kMissing || scene_off == kMissing || origin_off == kMissing) return false;
+    if (offsets_.global_offset("dwEntityList") == kMissing) return false;
+    if (!plausible(system())) return false;
+
+    const ChunkWalkResult walk = walk_all();
+    out.entities_scanned = walk.entities;
+
+    auto read_common = [&](uintptr_t entity, WorldEntityCommon& common) {
+        if (const auto scene = reader_.read_pointer(entity + scene_off); scene && plausible(*scene)) {
+            common.scene = *scene;
+            if (const auto origin = reader_.read<Vec3>(*scene + origin_off); origin && plausible_vec(*origin)) {
+                common.origin = *origin;
+                common.has_origin = true;
+            }
+            if (dormant_off != kMissing) {
+                if (const auto d = reader_.read<uint8_t>(*scene + dormant_off)) {
+                    common.dormant = (*d != 0);
+                    common.has_dormant = true;
+                }
+            }
+        }
+        if (velocity_off != kMissing) {
+            if (const auto vel = reader_.read<Vec3>(entity + velocity_off); vel && plausible_vec(*vel) &&
+                std::fabs(vel->x) <= 5000.0f && std::fabs(vel->y) <= 5000.0f && std::fabs(vel->z) <= 5000.0f) {
+                common.velocity = *vel;
+                common.has_velocity = true;
+            }
+        }
+    };
+
+    auto resolve_player_name = [&](uint32_t handle_raw) -> std::string {
+        if (!players) return {};
+        const EntityHandle h{handle_raw};
+        if (!h.valid()) return {};
+        for (const auto& p : players->players) {
+            if (p.entity_index == static_cast<int>(h.index())) return p.name;
+        }
+        return {};
+    };
+
+    for (const auto& entry : walk.entries) {
+        if (entry.designer_name.empty()) continue;
+        const bool grenade_projectile = is_grenade_projectile_name(entry.designer_name);
+        const bool grenade_item = is_grenade_item_name(entry.designer_name);
+        const bool ground_weapon = is_ground_weapon_designer_name(entry.designer_name);
+        if (!grenade_projectile && !grenade_item && !ground_weapon) continue;
+
+        // Itens/granadas/armas carregados por um jogador nao sao entidades WORLD.
+        uint32_t owner_raw = EntityHandle::kInvalid;
+        bool owner_read = false;
+        if (owner_off != kMissing) {
+            if (const auto raw = reader_.read<uint32_t>(entry.entity + owner_off)) {
+                owner_raw = *raw;
+                owner_read = true;
+            }
+        }
+        const bool owner_valid = owner_read && EntityHandle{owner_raw}.valid();
+        if (!grenade_projectile && owner_valid) continue;
+
+        WorldEntityCommon common;
+        read_common(entry.entity, common);
+
+        if (grenade_projectile || grenade_item) {
+            WorldGrenade g;
+            g.entity_index = static_cast<int>(entry.index);
+            g.entity = entry.entity;
+            g.scene = common.scene;
+            g.designer_name = entry.designer_name;
+            g.kind = grenade_kind_from_name(entry.designer_name);
+            g.projectile = grenade_projectile;
+            g.origin = common.origin;
+            g.has_origin = common.has_origin;
+            g.velocity = common.velocity;
+            g.has_velocity = common.has_velocity;
+            g.dormant = common.dormant;
+            g.has_dormant = common.has_dormant;
+            if (grenade_projectile) {
+                if (is_live_off != kMissing) {
+                    if (const auto v = reader_.read<uint8_t>(entry.entity + is_live_off)) {
+                        g.live = (*v != 0);
+                        g.has_live = true;
+                    }
+                }
+                if (detonate_off != kMissing) {
+                    if (const auto v = reader_.read<float>(entry.entity + detonate_off); v && std::isfinite(*v)) {
+                        g.detonate_time = *v;
+                        g.has_detonate_time = true;
+                    }
+                }
+                if (thrower_off != kMissing) {
+                    if (const auto raw = reader_.read<uint32_t>(entry.entity + thrower_off)) {
+                        g.thrower_handle = *raw;
+                        const EntityHandle h{*raw};
+                        if (h.valid()) {
+                            g.thrower_entity_index = static_cast<int>(h.index());
+                            g.thrower_name = resolve_player_name(*raw);
+                        }
+                    }
+                }
+                if (spawn_off != kMissing) {
+                    if (const auto v = reader_.read<float>(entry.entity + spawn_off); v && std::isfinite(*v)) {
+                        g.spawn_time = *v;
+                        g.has_spawn_time = true;
+                    }
+                }
+                if (bounces_off != kMissing) {
+                    if (const auto v = reader_.read<int32_t>(entry.entity + bounces_off); v && *v >= 0 && *v < 100000) {
+                        g.bounces = *v;
+                        g.has_bounces = true;
+                    }
+                }
+                if (g.kind == GrenadeKind::Smoke && smoke_off != kMissing) {
+                    if (const auto v = reader_.read<uint8_t>(entry.entity + smoke_off)) {
+                        g.smoke_effect = (*v != 0);
+                        g.has_smoke_effect = true;
+                    }
+                }
+            }
+            out.grenades.push_back(std::move(g));
+            continue;
+        }
+
+        if (ground_weapon) {
+            WorldWeapon wp;
+            wp.entity_index = static_cast<int>(entry.index);
+            wp.entity = entry.entity;
+            wp.scene = common.scene;
+            wp.designer_name = entry.designer_name;
+            wp.label = weapon_label_from_designer_name(entry.designer_name);
+            wp.origin = common.origin;
+            wp.has_origin = common.has_origin;
+            wp.dormant = common.dormant;
+            wp.has_dormant = common.has_dormant;
+            wp.owner_handle = owner_read ? owner_raw : EntityHandle::kInvalid;
+            if (attr_off != kMissing && item_off != kMissing && def_off != kMissing) {
+                if (const auto def = reader_.read<uint16_t>(entry.entity + attr_off + item_off + def_off);
+                    def && *def > 0 && *def <= 16384) {
+                    wp.def_index = static_cast<int>(*def);
+                }
+            }
+            out.ground_weapons.push_back(std::move(wp));
+        }
+    }
+
+    if (out.c4.present && out.c4.defuser_entity_index > 0) {
+        out.c4.defuser_name = resolve_player_name(out.c4.defuser_handle);
+    }
+    return true;
 }
 
 int EntityReader::read_weapon_def_index(uintptr_t pawn) const {

@@ -54,6 +54,24 @@
       "type": "uint32",
       "method": "runtime+manual",
       "note": "offset 0x938 confirmado em runtime (100 em pawn vivo, 0 em morto; schema server.dll lista 0x900)."
+    },
+    {
+      "name": "GlobalVars.curtime",
+      "module": "client.dll",
+      "offset": 48,
+      "size": 4,
+      "type": "float32",
+      "method": "runtime+manual",
+      "note": "curtime = *(float*)(*(uintptr_t*)(client+dwGlobalVars) + 0x30). Confirmado em runtime em 2026-12-30 contra C_BaseEntity.m_flSimulationTime do pawn/arma ativos em amostras consecutivas (gv30=40924.8750 vs sim=40924.8750; 41179.3398 vs 41179.3438). GameTime_t de C_PlantedC4.m_flC4Blow/defuse e C_BaseGrenade.m_flDetonateTime usam esta base. Classe GlobalVars nao exposta no schema."
+    },
+    {
+      "name": "CEntityIdentity.m_designerName",
+      "module": "client.dll",
+      "offset": 32,
+      "size": 8,
+      "type": "CUtlSymbolLarge",
+      "method": "runtime+manual",
+      "note": "CEntityIdentity + 0x20 = CUtlSymbolLarge (ponteiro direto para C string). Layout do schema assetrename.dll (0x20) confirmado em runtime em 2026-12-30 na tabela de entidades do client: nomes lidos weapon_ak47, weapon_awp, weapon_ssg08, weapon_deagle, weapon_knife, cs_player_controller, cs_gamerules, func_bomb_target etc. Ponteiro para string, nao inline."
     }
   ],
   "fields": [
@@ -100,6 +118,24 @@
     {"class": "C_CSWeaponBase", "name": "m_fAccuracyPenalty", "module": "client.dll", "offset": 6744, "size": 4, "type": "float32"},
     {"class": "C_CSWeaponBase", "name": "m_iRecoilIndex", "module": "client.dll", "offset": 6756, "size": 4, "type": "int32"},
     {"class": "C_CSWeaponBase", "name": "m_flRecoilIndex", "module": "client.dll", "offset": 6760, "size": 4, "type": "float32"},
-    {"class": "C_CSWeaponBaseGun", "name": "m_zoomLevel", "module": "client.dll", "offset": 8032, "size": 4, "type": "int32"}
+    {"class": "C_CSWeaponBaseGun", "name": "m_zoomLevel", "module": "client.dll", "offset": 8032, "size": 4, "type": "int32"},
+    {"class": "CGameSceneNode", "name": "m_bDormant", "module": "client.dll", "offset": 259, "size": 1, "type": "bool"},
+    {"class": "C_PlantedC4", "name": "m_bCannotBeDefused", "module": "client.dll", "offset": 4796, "size": 1, "type": "bool"},
+    {"class": "C_PlantedC4", "name": "m_bHasExploded", "module": "client.dll", "offset": 4797, "size": 1, "type": "bool"},
+    {"class": "C_PlantedC4", "name": "m_bC4Activated", "module": "client.dll", "offset": 4816, "size": 1, "type": "bool"},
+    {"class": "C_PlantedC4", "name": "m_bTenSecWarning", "module": "client.dll", "offset": 4817, "size": 1, "type": "bool"},
+    {"class": "C_BaseGrenade", "name": "m_bIsLive", "module": "client.dll", "offset": 4714, "size": 1, "type": "bool"},
+    {"class": "C_BaseGrenade", "name": "m_flDetonateTime", "module": "client.dll", "offset": 4720, "size": 4, "type": "GameTime_t"},
+    {"class": "C_BaseGrenade", "name": "m_hThrower", "module": "client.dll", "offset": 4752, "size": 4, "type": "CHandle<C_CSPlayerPawn>"},
+    {"class": "C_BaseCSGrenadeProjectile", "name": "m_flSpawnTime", "module": "client.dll", "offset": 4840, "size": 4, "type": "GameTime_t"},
+    {"class": "C_BaseCSGrenadeProjectile", "name": "m_nBounces", "module": "client.dll", "offset": 4808, "size": 4, "type": "int32"},
+    {"class": "C_SmokeGrenadeProjectile", "name": "m_bDidSmokeEffect", "module": "client.dll", "offset": 4964, "size": 1, "type": "bool"},
+    {"class": "C_CSGameRules", "name": "m_bFreezePeriod", "module": "client.dll", "offset": 64, "size": 1, "type": "bool"},
+    {"class": "C_CSGameRules", "name": "m_iRoundTime", "module": "client.dll", "offset": 104, "size": 4, "type": "int32"},
+    {"class": "C_CSGameRules", "name": "m_gamePhase", "module": "client.dll", "offset": 132, "size": 4, "type": "int32"},
+    {"class": "C_CSGameRules", "name": "m_bMapHasBombTarget", "module": "client.dll", "offset": 153, "size": 1, "type": "bool"},
+    {"class": "C_CSGameRules", "name": "m_bBombPlanted", "module": "client.dll", "offset": 2247, "size": 1, "type": "bool"},
+    {"class": "C_CSGameRules", "name": "m_bBombDropped", "module": "client.dll", "offset": 2472, "size": 1, "type": "bool"},
+    {"class": "C_CSGameRules", "name": "m_iRoundWinStatus", "module": "client.dll", "offset": 2476, "size": 4, "type": "int32"}
   ]
 }

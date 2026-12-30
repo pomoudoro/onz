@@ -18,7 +18,7 @@
 |---|---|
 | **S0** — destravar (toolchain, repo, `build.json`) | ✅ concluído |
 | **S1** — v0.1 só mira (`onz-core`) | ✅ concluído — S1.1–S1.10: gate 2 pontas + smoke 7/7, offsets 19 globais/39 campos, alvo/FOV/histerese, ossos, mira `SendInput` calibrada, humanizer v1, config/stats e 3 sessões offline (71.4% hits, 10 kills HS, reação 186 ms, aquisição 351 ms, erro 0.38°) |
-| **S2** — v0.2 cara de produto (`onz-panel`, `onz-hub`, RCS/spray, triggerbot, perfis finos por arma, AWP scope/noscope, ESP/skeleton) | 🔄 em andamento — S2.1 `onz-panel` reescrito em Dear ImGui + D3D11 com 6 abas (AIM/VISUAL/WORLD/CONFIG/AC/INFO), editor de config/presets/hotkeys via named pipe `\\.\pipe\onz-core` (core dono do config, hot-swap em runtime), HUD stats, ESP e toggle stream-proof F8 — [docs/panel.md](docs/panel.md); S2.2 mira precisa (humanizer v2 + lead + config v2); S2.3 perfis por arma (AK/M4/AWP/SSG/pistol/Deagle) + RCS + scope auto + triggerbot validados offline (config v3) + `onz-hub` Tauri 2 (onboarding, tray, updater assinado, feed de offsets Ed25519) + instalador Inno Setup `ONZ-Setup-0.2.0.exe` validado; refinamentos v0.2/config v4 (keybinds/panic, override humano, visibilidade, mix de ossos, lead por velocidade real, presets casual/pro/streamer/rage, testes C++ e hub 8/8) e refinamentos v5 (suavidade da mira: QPC, perfil em sino, envelope dos desvios, tremor senoidal, feedforward, override por janela acumulada 2,5°/80 ms, config v5 com migração v4→v5, hub v5, presets v5, pacote `ONZ-Setup-0.2.0.exe` reassinado) e S2.4 hardening/auditoria estilo-VAC (scanner próprio read-only `tools/hardening_audit.py`, strings neutras, zero telemetria — [docs/hardening.md](docs/hardening.md)) concluídos — ver [docs/checklist-melhorias.md](docs/checklist-melhorias.md); faltam o WORLD/bomb+granadas do S2.2 e a validação ao vivo com input físico |
+| **S2** — v0.2 cara de produto (`onz-panel`, `onz-hub`, RCS/spray, triggerbot, perfis finos por arma, AWP scope/noscope, ESP/skeleton) | 🔄 em andamento — S2.1 `onz-panel` reescrito em Dear ImGui + D3D11 com 6 abas (AIM/VISUAL/WORLD/CONFIG/AC/INFO), editor de config/presets/hotkeys via named pipe `\\.\pipe\onz-core` (core dono do config, hot-swap em runtime), HUD stats, ESP e toggle stream-proof F8 — [docs/panel.md](docs/panel.md); S2.2 mira precisa (humanizer v2 + lead + config v2); S2.3 perfis por arma (AK/M4/AWP/SSG/pistol/Deagle) + RCS + scope auto + triggerbot validados offline (config v3) + `onz-hub` Tauri 2 (onboarding, tray, updater assinado, feed de offsets Ed25519) + instalador Inno Setup `ONZ-Setup-0.2.0.exe` validado; refinamentos v0.2/config v4 (keybinds/panic, override humano, visibilidade, mix de ossos, lead por velocidade real, presets casual/pro/streamer/rage, testes C++ e hub 8/8) e refinamentos v5 (suavidade da mira: QPC, perfil em sino, envelope dos desvios, tremor senoidal, feedforward, override por janela acumulada 2,5°/80 ms, config v5 com migração v4→v5, hub v5, presets v5, pacote `ONZ-Setup-0.2.0.exe` reassinado) e S2.4 hardening/auditoria estilo-VAC (scanner próprio read-only `tools/hardening_audit.py`, strings neutras, zero telemetria — [docs/hardening.md](docs/hardening.md)) concluídos; S2.2 WORLD concluído (C4/timer/defuse/site, granadas e armas no chão, regras da rodada no core/status/painel + overlay, VISUAL com armadura/skip dormant/estilo e cor da caixa/distância máxima; offsets 19 globais + 71 campos) — ver [docs/checklist-melhorias.md](docs/checklist-melhorias.md); falta a validação ao vivo com input físico |
 | **S3** — v1.0 público + research (raycast/visibilidade, ...) | ⏳ |
 
 ## Começar aqui
@@ -79,7 +79,7 @@ src/core/                            onz-core.exe (C++20, Win32, namespace onz::
   config/ stats/                     config JSON e estatísticas de sessão
 src/panel/                            onz-panel.exe (overlay Dear ImGui + D3D11, menu 6 abas, IPC)
 src/core/ipc/                        named pipe JSON core ↔ painel (CoreIpcServer/IpcClient)
-tests/core_tests.cpp                 testes C++ do core (9 grupos, registrado no CTest)
+tests/core_tests.cpp                 testes C++ do core (10 grupos, registrado no CTest)
 hub/                                 onz-hub (Tauri 2): UI estática + backend Rust + tray/updater
 installer/onz.iss                     instalador Inno Setup per-user (sem admin)
 tools/package_release.ps1             build + stage + ISCC + assinatura minisign/latest.json
@@ -176,8 +176,13 @@ runtime (hot-swap) pelo pipe. Com o core offline o painel mostra o config local
 em leitura. Flags: `--pid`, `--offsets-dir`, `--config`, `--pipe`, `--duration`,
 `--fps`, `--all`, `--no-fov`, `--no-box`, `--no-skeleton`, `--no-snaplines`,
 `--no-target`, `--capture-visible`. O painel não envia input; lê o CS2 só com
-`0x1010` + `ReadProcessMemory`. Arquitetura, protocolo IPC e limites em
-[docs/panel.md](docs/panel.md).
+`0x1010` + `ReadProcessMemory`. A aba **WORLD** (S2.2) mostra regras da rodada,
+C4 (site, timer, defuse, flags, defuser), granadas/projéteis e armas no chão
+(origem/label/def_index) lidos do bloco `world` do core (ou direto do CS2 sem
+core); o overlay desenha marcador/HUD do timer da bomba, marcadores de granadas
+e armas; o **VISUAL** ganhou armadura, skip dormant, distância máxima, 3 estilos
+de caixa e cor personalizada (runtime-only). Arquitetura, protocolo IPC e
+limites em [docs/panel.md](docs/panel.md).
 
 ### CLI do core
 
@@ -501,6 +506,27 @@ continua com BOM e o instalador publicado antecede estas correções; republicar
 depende de gerar/assinar novo pacote e de decidir o canal (repo público ou
 endpoint autenticado). Detalhes em [docs/validation.md](docs/validation.md).
 
+S2.2 WORLD (30/12/2026): offsets WORLD promovidos pelo pipeline
+(`GlobalVars.curtime` 0x30 e `CEntityIdentity.m_designerName` 0x20 manuais +
+20 campos client.dll de `C_PlantedC4`/`C_BaseGrenade`/`C_CSGameRules`/dormant;
+`--verify` 19 globais + 71 campos); `EntityReader::scan_world` lê C4, granadas
+(itens no chão/projéteis), armas no chão (`weapon_*` com `m_hOwnerEntity`
+inválido), regras e `curtime`, e `read_pawn` expõe `armor`/`dormant`; o core
+publica `world` no `status` IPC (~200 ms) e o painel desenha WORLD no overlay
+(C4/timer/defuse/site, HUD da bomba, granadas, armas) e na aba WORLD, com
+VISUAL novo (armadura, skip dormant, distância máxima, estilo/cor da caixa).
+Verificação: `ctest` 1/1 e `onz_tests` **10 grupos PASS** (novo grupo `world`);
+`cargo test --release` 8/8; `npm run build` ok; `node --check` exit 0; hardening
+`--static-only` **clean** (51 fontes); offsets `--verify` **19 globais + 71
+campos**; `onz-core --verify --soak 1` 7/7 PASS `SMOKE OK`; dry-run ao vivo em
+CS2 real (pid 17320, `signOnState=6`) publicou `world` via pipe com `curtime`
+avançando, 542 entidades varridas, 22 armas no chão com label/def_index
+coerentes (`AWP=9`, `SSG 08=40`, `AK-47=7`), regras lidas e 0 falhas em 500
+ticks. Limites: a partida observada não tinha C4 plantada nem granadas/dormant=1
+(validados por schema + teste sintético `world`); input físico (Tier S #2)
+segue pendente. Detalhes em [docs/validation.md](docs/validation.md) seção S2.2
+WORLD.
+
 Contrato do gate: **disco** = tamanho + sha256 de `cs2.exe`, `client.dll`,
 `engine2.dll` e `csgo/steam.inf` contra `offsets/builds/27459479/build.json` +
 valores do `steam.inf`; **runtime** = `dwBuildNumber` (contador interno do
@@ -510,12 +536,12 @@ Detalhes em [docs/offsets.md](docs/offsets.md).
 
 ## Pipeline de offsets
 
-`tools/build_offsets.py` varre `client.dll`/`engine2.dll` em disco com patterns derivados do REA da build, resolve referências RIP-relativas e grava `offsets/builds/<buildid>/offsets.json` (19 globais + 51 campos nesta build, todos `verified: true`, conferidos por `--verify`). Contrato: **0 ou >1 match = ausência, nunca "o primeiro"**. O core só usa offsets com `verified: true` e hash de build batendo.
+`tools/build_offsets.py` varre `client.dll`/`engine2.dll` em disco com patterns derivados do REA da build, resolve referências RIP-relativas e grava `offsets/builds/<buildid>/offsets.json` (19 globais + 71 campos nesta build, todos `verified: true`, conferidos por `--verify`). Contrato: **0 ou >1 match = ausência, nunca "o primeiro"**. O core só usa offsets com `verified: true` e hash de build batendo.
 
 ## Escopo
 
 - **v0.1 (S1):** leitura + alvo + ossos + humanizer + calibração + stats + validação offline em bots (concluído).
-- **v0.2 (S2):** polimento de HS por arma (spray/recuo/RCS, perfis finos, AWP com scope e noscope), triggerbot, `onz-panel` completo (Dear ImGui + D3D11, 6 abas, editor de config/presets/hotkeys via IPC com core dono do config, HUD/ESP, stream-proof F8 — [docs/panel.md](docs/panel.md)), hub/onboarding/updater/instalador (S2.3 concluído), refinamentos v4 (keybinds/panic, override humano, visibilidade, mix de ossos, lead real, presets) e refinamentos v5 (suavidade da mira: QPC, perfil sino, envelope dos desvios, tremor senoidal, feedforward, override por janela acumulada) e hardening/auditoria S2.4 (scanner read-only próprio, strings neutras, zero telemetria — [docs/hardening.md](docs/hardening.md)) concluídos; WORLD/bomb+granadas do S2.2 e a validação ao vivo com input físico seguem pendentes.
+- **v0.2 (S2):** polimento de HS por arma (spray/recuo/RCS, perfis finos, AWP com scope e noscope), triggerbot, `onz-panel` completo (Dear ImGui + D3D11, 6 abas, editor de config/presets/hotkeys via IPC com core dono do config, HUD/ESP, stream-proof F8 — [docs/panel.md](docs/panel.md)), hub/onboarding/updater/instalador (S2.3 concluído), refinamentos v4 (keybinds/panic, override humano, visibilidade, mix de ossos, lead real, presets) e refinamentos v5 (suavidade da mira: QPC, perfil sino, envelope dos desvios, tremor senoidal, feedforward, override por janela acumulada) hardening/auditoria S2.4 (scanner read-only próprio, strings neutras, zero telemetria — [docs/hardening.md](docs/hardening.md)) e S2.2 WORLD (C4/timer/defuse/site, granadas/armas no chão, regras, VISUAL armadura/skip dormant/estilo-caixa/cor/distância) concluídos; a validação ao vivo com input físico segue pendente.
 - **Fora do B1:** silent aim, resolver, anti-aim, chams, glow, no flash/smoke, third person, no zoom, skin changer.
 - **Research S3:** raycast/visibilidade (wall check), KMDF em VM, HID, DMA, leaked certs (FACEIT/GC) — sem promessa de bypass.
 

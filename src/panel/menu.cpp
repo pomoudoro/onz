@@ -213,6 +213,21 @@ void draw_tab_visual(PanelUi& ui) {
         ImGui::Checkbox("Destacar alvo selecionado", &v.show_target);
         ImGui::Checkbox("Mostrar aliados", &v.show_allies);
         ImGui::Spacing();
+        section_title("Jogadores (S2.2)");
+        ImGui::Checkbox("Mostrar armadura", &v.show_armor);
+        ImGui::Checkbox("Ocultar entidades dormant", &v.skip_dormant);
+        ImGui::SliderFloat("Distancia maxima (m, 0=sem limite)##vis_max_dist", &v.max_dist_m, 0.0f, 200.0f, "%.0f",
+                           ImGuiSliderFlags_AlwaysClamp);
+        {
+            static const char* const kStyles[] = {"Contorno", "Cantos", "Preenchida + contorno"};
+            int style = (v.box_style < 0 || v.box_style > 2) ? 0 : v.box_style;
+            if (ImGui::Combo("Estilo da caixa", &style, kStyles, 3)) v.box_style = style;
+        }
+        ImGui::Checkbox("Cor personalizada (inimigos)", &v.box_custom_color);
+        ImGui::BeginDisabled(!v.box_custom_color);
+        ImGui::ColorEdit3("Cor da caixa/skeleton", v.box_color, ImGuiColorEditFlags_NoInputs);
+        ImGui::EndDisabled();
+        ImGui::Spacing();
         section_title("HUD");
         ImGui::Checkbox("HUD de status e sessao", &v.show_hud);
         ImGui::Checkbox("Marca d'agua ONZ / CS2", &v.show_watermark);
@@ -232,19 +247,174 @@ void draw_tab_visual(PanelUi& ui) {
 }
 
 void draw_tab_world(PanelUi& ui) {
-    (void)ui;
+    VisualConfig& v = ui.vis;
     if (ImGui::BeginChild("##world_scroll", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_AlwaysVerticalScrollbar)) {
-        section_title("WORLD (S2.2 - em construcao)");
-        uih::text_dim("Esta aba existe no layout aprovado das 6 abas e sera preenchida no S2.2");
-        uih::text_dim("(Tier A #5). Nada aqui e simulado ou decorativo: sem dados reais, sem botoes ativos.");
+        section_title("WORLD overlay (runtime-only)");
+        ImGui::Checkbox("Bomba C4 (marcador no mundo)", &v.show_c4);
+        ImGui::Checkbox("HUD do timer da bomba (topo da tela)", &v.show_c4_timer_hud);
+        ImGui::Checkbox("Granadas no chao / projeteis", &v.show_grenades);
+        ImGui::Checkbox("Armas no chao", &v.show_ground_weapons);
         ImGui::Spacing();
-        uih::text_hot("Planejado para o S2.2:");
-        ImGui::BulletText("Bomba: estado (plantada/queda/explodida), timer e local aproximado");
-        ImGui::BulletText("Granadas: utilidade do local, inventario do time e alertas");
-        ImGui::BulletText("Economia do time (dinheiro, equipamento) e radar/mini-mapa");
-        ImGui::BulletText("Opcoes VISUAL adicionais ligadas ao WORLD quando os dados existirem");
+
+        const json* wp = nullptr;
+        const char* source = "nenhum";
+        if (ui.status.is_object() && ui.status.contains("world") && ui.status["world"].is_object()) {
+            wp = &ui.status["world"];
+            source = "core (IPC)";
+        } else if (ui.local_world.is_object()) {
+            wp = &ui.local_world;
+            source = "leitura local do painel (read-only)";
+        }
+        if (!wp) {
+            uih::text_err("sem dados WORLD: core offline e jogo nao anexado (ou offsets WORLD ausentes).");
+            ImGui::EndChild();
+            return;
+        }
+        const json& world = *wp;
+        auto jnum = [](const json& o, const char* k, double* out) -> bool {
+            if (!o.is_object() || !o.contains(k) || !o[k].is_number()) return false;
+            if (out) *out = o[k].get<double>();
+            return true;
+        };
+        uih::text_dim("fonte: %s  |  entidades varridas: %d  |  curtime: %s", source,
+                      uih::geti(world, "entities_scanned", 0),
+                      uih::getb(world, "have_curtime", false) ? fmt("%.2f", uih::getf(world, "curtime", 0.0f)).c_str()
+                                                             : "indisponivel");
         ImGui::Spacing();
-        section_title("Dados que o core ja publica hoje");
+
+        section_title("Regras da rodada (C_CSGameRules)");
+        if (world.contains("rules") && world["rules"].is_object()) {
+            const json& r = world["rules"];
+            uih::text_dim("freeze=%s  round_time=%ds  game_phase=%d  bomb_target=%s  planted=%s  dropped=%s  win=%d",
+                          uih::getb(r, "freeze_period", false) ? "sim" : "nao", uih::geti(r, "round_time", 0),
+                          uih::geti(r, "game_phase", 0), uih::getb(r, "map_has_bomb_target", false) ? "sim" : "nao",
+                          uih::getb(r, "bomb_planted", false) ? "sim" : "nao",
+                          uih::getb(r, "bomb_dropped", false) ? "sim" : "nao", uih::geti(r, "round_win_status", 0));
+        } else {
+            uih::text_dim("sem leitura de C_CSGameRules no snapshot.");
+        }
+        ImGui::Spacing();
+
+        section_title("Bomba (C4)");
+        if (world.contains("c4") && world["c4"].is_object()) {
+            const json& c4 = world["c4"];
+            const bool ticking = uih::getb(c4, "ticking", false);
+            const bool defused = uih::getb(c4, "defused", false);
+            const bool exploded = uih::getb(c4, "exploded", false);
+            const bool defusing = uih::getb(c4, "being_defused", false);
+            const bool cannot = uih::getb(c4, "cannot_be_defused", false);
+            const std::string state = uih::gets(c4, "state", "?");
+            const std::string site = uih::gets(c4, "site_label", "?");
+            const std::string defuser = uih::gets(c4, "defuser_name", "");
+            if (exploded) {
+                uih::text_err("C4 [%s]: EXPLODIU (estado=%s)", site.c_str(), state.c_str());
+            } else if (defused) {
+                uih::text_ok("C4 [%s]: DESARMADA (estado=%s)", site.c_str(), state.c_str());
+            } else if (ticking || defusing) {
+                uih::text_hot("C4 [%s]: %s  ticking=%s", site.c_str(),
+                              defusing ? "DESARMANDO" : "PLANTADA", ticking ? "sim" : "nao");
+            } else {
+                uih::text_dim("C4 [%s]: estado=%s", site.c_str(), state.c_str());
+            }
+            double tv = 0.0;
+            if (jnum(c4, "time_left", &tv)) {
+                uih::text_dim("timer bomba: %.1fs restantes  (blow=%.2f  timer_length=%.1fs)", tv,
+                              c4.contains("blow_time") && c4["blow_time"].is_number() ? c4["blow_time"].get<double>() : 0.0,
+                              c4.contains("timer_length") && c4["timer_length"].is_number()
+                                  ? c4["timer_length"].get<double>()
+                                  : 0.0);
+            } else {
+                uih::text_dim("timer bomba: indisponivel (sem curtime ou m_flC4Blow)");
+            }
+            if (defusing || cannot) {
+                double dv = 0.0;
+                const bool have_dl = jnum(c4, "defuse_left", &dv);
+                if (cannot) {
+                    uih::text_err("defuse: NAO PODE DESARMAR (m_bCannotBeDefused)");
+                } else {
+                    uih::text_dim("defuse: em andamento  restante=%s  defuser=%s",
+                                  have_dl ? fmt("%.1fs", dv).c_str() : "?", defuser.empty() ? "?" : defuser.c_str());
+                }
+            }
+            uih::text_dim("flags: cannot_defuse=%s activated=%s ten_sec=%s dormant=%s", cannot ? "sim" : "nao",
+                          uih::getb(c4, "c4_activated", false) ? "sim" : "nao",
+                          uih::getb(c4, "ten_sec_warning", false) ? "sim" : "nao",
+                          uih::getb(c4, "dormant", false) ? "sim" : "nao");
+            if (c4.contains("origin") && c4["origin"].is_array() && c4["origin"].size() == 3 &&
+                c4["origin"][0].is_number()) {
+                uih::text_dim("origem C4: (%.1f, %.1f, %.1f)", c4["origin"][0].get<double>(),
+                              c4["origin"][1].get<double>(), c4["origin"][2].get<double>());
+            } else {
+                uih::text_dim("origem C4: indisponivel");
+            }
+        } else {
+            uih::text_dim("nenhuma C4 plantada/ativa no snapshot (dwPlantedC4 nulo).");
+        }
+        ImGui::Spacing();
+
+        const json gs = world.contains("grenades") && world["grenades"].is_array() ? world["grenades"]
+                                                                                  : json::array();
+        section_title(fmt("Granadas no chao / projeteis (%zu)", gs.size()).c_str());
+        if (gs.empty()) {
+            uih::text_dim("nenhuma granada no chao ou projetil no snapshot.");
+        } else {
+            int shown = 0;
+            for (const auto& g : gs) {
+                if (shown >= 32) break;
+                if (!g.is_object()) continue;
+                ++shown;
+                double dl = 0.0;
+                const bool have_dl = jnum(g, "detonate_left", &dl);
+                const std::string thrower = uih::gets(g, "thrower_name", "");
+                uih::text_dim("#%d %s %s  idx=%d  live=%s  detonate=%s  thrower=%s  dormant=%s",
+                              shown, uih::gets(g, "kind", "?").c_str(),
+                              uih::getb(g, "projectile", false) ? "proj" : "item", uih::geti(g, "entity_index", -1),
+                              uih::getb(g, "live", false) ? "sim" : "nao",
+                              have_dl ? fmt("%.1fs", dl).c_str() : "-",
+                              thrower.empty() ? "-" : thrower.c_str(),
+                              uih::getb(g, "dormant", false) ? "sim" : "nao");
+            }
+            if (static_cast<int>(gs.size()) > shown) {
+                uih::text_dim("... +%d granadas", static_cast<int>(gs.size()) - shown);
+            }
+        }
+        ImGui::Spacing();
+
+        const json ws = world.contains("ground_weapons") && world["ground_weapons"].is_array()
+                            ? world["ground_weapons"]
+                            : json::array();
+        section_title(fmt("Armas no chao (%zu)", ws.size()).c_str());
+        if (ws.empty()) {
+            uih::text_dim("nenhuma arma no chao no snapshot (m_hOwnerEntity invalido).");
+        } else {
+            int shown = 0;
+            for (const auto& w : ws) {
+                if (shown >= 40) break;
+                if (!w.is_object()) continue;
+                ++shown;
+                double ox = 0.0, oy = 0.0, oz = 0.0;
+                bool have_o = false;
+                if (w.contains("origin") && w["origin"].is_array() && w["origin"].size() == 3 &&
+                    w["origin"][0].is_number()) {
+                    ox = w["origin"][0].get<double>();
+                    oy = w["origin"][1].get<double>();
+                    oz = w["origin"][2].get<double>();
+                    have_o = true;
+                }
+                const std::string label = uih::gets(w, "label", "?");
+                const std::string designer = uih::gets(w, "designer_name", "?");
+                uih::text_dim("%s (%s)  idx=%d  def=%d  dormant=%s  orig=%s", label.c_str(), designer.c_str(),
+                              uih::geti(w, "entity_index", -1), uih::geti(w, "def_index", 0),
+                              uih::getb(w, "dormant", false) ? "sim" : "nao",
+                              have_o ? fmt("(%.0f, %.0f, %.0f)", ox, oy, oz).c_str() : "-");
+            }
+            if (static_cast<int>(ws.size()) > shown) {
+                uih::text_dim("... +%d armas", static_cast<int>(ws.size()) - shown);
+            }
+        }
+        ImGui::Spacing();
+
+        section_title("Sessao");
         if (ui.connected && ui.status.is_object()) {
             const json& st = ui.status;
             uih::text_dim("fase: %s  |  signOnState: %d  |  em partida: %s",
@@ -253,8 +423,9 @@ void draw_tab_world(PanelUi& ui) {
                                                                                                                   : "nao");
             if (st.contains("local") && st["local"].is_object()) {
                 const json& l = st["local"];
-                uih::text_dim("local: time %s  hp %d  arma %s  scoped %s  zoom %d", l.value("team_name", std::string("-")).c_str(),
-                              l.value("health", 0), l.value("weapon", std::string("-")).c_str(),
+                uih::text_dim("local: time %s  hp %d  armor %d  arma %s  scoped %s  zoom %d",
+                              l.value("team_name", std::string("-")).c_str(), l.value("health", 0),
+                              l.value("armor", 0), l.value("weapon", std::string("-")).c_str(),
                               l.value("scoped", false) ? "sim" : "nao", l.value("zoom_level", 0));
             } else {
                 uih::text_dim("local: sem snapshot no momento");
@@ -270,7 +441,7 @@ void draw_tab_world(PanelUi& ui) {
                 uih::text_dim("alvo: nenhum no FOV");
             }
         } else {
-            uih::text_err("core offline: dados de partida indisponiveis (mostrando apenas leitura local do ESP).");
+            uih::text_err("core offline: dados de sessao indisponiveis (WORLD acima vem da leitura local do painel).");
         }
     }
     ImGui::EndChild();
