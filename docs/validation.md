@@ -351,12 +351,15 @@ Inno Setup per-user `ONZ-Setup-0.2.0.exe`. Arquitetura, comandos e limites em
 - **Onboarding/instalação visual:** `hub-s2.3-installed.png` mostra o hub
   instalado com raiz temp, CS2 aberto, build 27459479 e config v3 resumida
   (`fov 8° · rcs on · scope auto · trigger off`).
-- **Limites:** não houve release pública no repo privado, então o check do updater
+- **Limites:** na S2.3 não havia release no repo privado, então o check do updater
   retornou a mensagem honesta `sem atualização acessível no canal de releases:
-  Could not fetch a valid release JSON from the remote`; o fluxo real
-  `latest.json → download verificado → Inno silencioso` não foi exercitado ponta a
-  ponta (só as peças: assinatura, `latest.json`, instalador silencioso). Cliques
-  no tray e input ao vivo via hub (CS2 focado) não foram exercitados nesta rodada.
+  Could not fetch a valid release JSON from the remote`; a release `v0.2.0` foi
+  publicada depois (ver seção S2.1), mas o GET anônimo do `latest.json` segue
+  404 e o asset publicado saiu com BOM UTF-8 (gerador corrigido no S2.1.1). O
+  fluxo real `latest.json → download verificado → Inno silencioso` não foi
+  exercitado ponta a ponta (só as peças: assinatura, `latest.json`, instalador
+  silencioso). Cliques no tray e input ao vivo via hub (CS2 focado) não foram
+  exercitados nesta rodada.
 
 ---
 
@@ -373,7 +376,7 @@ pelo backend Rust.
 
 | Checagem | Resultado |
 |---|---|
-| `ctest --test-dir build\x64-release --output-on-failure` | 1/1 passed (`onz_core_tests`): 7 grupos PASS — `keys` (inclui `up_arrow`/`down_arrow`/`left_arrow`/`right_arrow`), `config`, `humanizer`, `override`, `bones`, `target`, `scope` |
+| `ctest --test-dir build\x64-release --output-on-failure` | 1/1 passed (`onz_core_tests`): 9 grupos PASS — `keys` (inclui `up_arrow`/`down_arrow`/`left_arrow`/`right_arrow`), `config`, `humanizer`, `override`, `bones`, `target`, `scope`, `ipc`, `stats` (contagem atual; na rodada v0.2 eram 7 grupos) |
 | `cargo test --release` com `ONZ_TEST_SIGNED_MANIFEST` | 8/8 passed (5 testes S2.3 + validação v4 com setas underscore, presets/migração, escrita atômica com backup) |
 | `python tools\build_offsets.py --verify` | `VERIFY OK: 19 globais + 51 campos conferem` (`m_vecAbsVelocity` incluído: offset 1016, rva 0x3F8, size 12, Vector) |
 | `onz-core --verify --soak 2` (repo, build 0.2.0) | gate disco/runtime ok; 7/7 PASS; `SMOKE OK`; runtime `Build 27459479` (`dwBuildNumber=14202`), `signOnState=6` |
@@ -383,9 +386,9 @@ pelo backend Rust.
 | Instalação silenciosa em dir temp | exit 0; 15 arquivos com `config\presets\{casual,pro,streamer,rage}.json`; `onz-hub.exe` instalado com sha256 == stage; `onz-core.exe --version` → `onz-core 0.2.0`; `--verify --soak 1` → 7/7 PASS `SMOKE OK`; desinstalação silenciosa exit 0 removeu o diretório |
 | Instalação silenciosa sobre `%LOCALAPPDATA%\Programs\ONZ` | exit 0; `config\local.json` e `stats\last-session.json` preservados (sha256 idênticos antes/depois); `config\presets\{casual,pro,streamer,rage}.json` presentes; hub instalado == stage (sha256); `local.json` continua v3 calibrado (`fov=8.0`), mesclado para v4 em memória pelo hub |
 | Hub instalado (`%LOCALAPPDATA%\Programs\ONZ\onz-hub.exe`) | abriu em `Início` com os cards do v0.2 (01/02 recolhidos, 03 CS2 expandido, 04/05 recolhidos) — ver `docs/validation/hub-v0.2-installed.png` |
-| QA visual da UI v0.2 (capturas arquivadas) | `hub-v0.2-inicio.png` (cards recolhidos + CS2 ativo + check de update offline `sem canal`), `hub-v0.2-teclas.png` (Teclas & panic, chips, Capturar, cards v4), `hub-v0.2-diag.png` (tiles + log) e `hub-v0.2-confirm.png` (modal de aplicar preset) |
+| QA visual da UI v0.2 (capturas arquivadas) | `hub-v0.2-inicio.png` (cards recolhidos + CS2 ativo + check de update offline `sem canal`), `hub-v0.2-teclas.png` (Teclas & panic, chips, Capturar, cards v4), `hub-v0.2-diag.png` (tiles + log) e `hub-v0.2-confirm.png` (modal de aplicar preset); no S2.1.1 o estado `unreachable` passou a cobrir também `updater indisponível`/`falha ao consultar atualização` |
 | Captura de teclas (input sintético `mouse_event`/`keybd_event`/`SendKeys` com o hub em foco) | `xbutton2` manteve o campo e marcou dirty; `h` capturou no triggerbot (resumo/chip atualizados); `Esc` cancelou sem alterar; clique esquerdo em área neutra devolveu `reserved` com toast; **Restaurar padrão** voltou `xbutton1`; **Descartar mudanças** abriu o modal e restaurou o formulário |
-| Cards do Início (QA ao vivo) | 01/02 recolhidos com pacote/build ok; 03 expandido com CS2 aberto; 04 recolhido (`parada · CS2 aberto, pronto para anexar`) e expandido/recolhido por clique no cabeçalho; 05 recolhido em `não checado` e depois do check offline em `sem canal` + `canal offline · offsets locais seguem valendo` |
+| Cards do Início (QA ao vivo) | 01/02 recolhidos com pacote/build ok; 03 expandido com CS2 aberto; 04 recolhido (`parada · CS2 aberto, pronto para anexar`) e expandido/recolhido por clique no cabeçalho; 05 recolhido em `não checado` e depois do check offline em `sem canal` + `canal offline · offsets locais seguem valendo` (estado `unreachable`; após S2.1.1 inclui `updater indisponível`/`falha ao consultar atualização`) |
 
 ## Limites
 
@@ -401,8 +404,9 @@ pelo backend Rust.
   continua pendente; o dry-run foi feito com o CS2 em partida (pid 17320,
   `signOnState=6`) sem envio de input.
 - **S2.4 do plano (hardening/auditoria estilo-VAC)** não foi executado neste lote.
-- **Updater/tray:** mesmos limites da S2.3 (repositório privado sem release
-  pública; clique no tray não automatizado).
+- **Updater/tray:** mesmos limites da S2.3 (repositório privado; a release
+  `v0.2.0` foi publicada depois, mas o GET anônimo retorna 404 e o `latest.json`
+  publicado tem BOM UTF-8; clique no tray não automatizado).
 
 ---
 
@@ -715,5 +719,75 @@ on-air/stream-proof por F8. Arquitetura, abas, protocolo IPC e comandos em
   salvar/aplicar pelo hub ou pelo painel.
 - **Stream-proof:** cobre captura por APIs do Windows (`WDA_EXCLUDEFROMCAPTURE`);
   captura por hardware externo não é coberta.
-- **Release/updater:** repo privado sem release pública; o fluxo
+- **Release/updater:** repo privado; a release `v0.2.0` existe mas o GET anônimo
+  do `latest.json` retorna 404 e o asset publicado tem BOM UTF-8 (gerador
+  corrigido no S2.1.1, pacote ainda não republicado). O fluxo
   `latest.json → download → Inno` segue não exercitado ponta a ponta.
+
+---
+
+# Correções S2.1.1 pós-revisão (30/12/2026)
+
+Correções dos achados da revisão do S2.1 sem mudar escopo/contrato B1
+(read-only `0x1010` + `ReadProcessMemory`; input `SendInput` relativo só em foco).
+
+## Implementação
+
+- **`tools/package_release.ps1`:** `latest.json` escrito via
+  `[System.IO.File]::WriteAllText(..., UTF8Encoding($false))`, sem BOM.
+- **`src/core/main.cpp`:** panic/rearm locais atualizam `kf` e `status_kf`
+  (mira/triggerbot desarmados no panic); `ipc_shared.status` inicializado com
+  `config` antes das threads e removida a escrita concorrente
+  `status["config"]` na thread IPC; `finished_` drenado por tick (`sleep_tick`)
+  e no encerramento; `cmd_stats` com `try/catch` retornando exit 1; removido
+  contador morto `tick_failures`.
+- **`src/core/stats/stats.cpp`:** `miss_rate = misses_settled / settled` com
+  `misses_settled` exposto; cap de 1000 registros em `engagements` com
+  `engagements_truncated`/`engagements_limit` (totais sobre todos); `write_one`
+  separa falha fatal de `last-session.json` da cópia carimbada (best-effort,
+  `log_warn`); `print_stats_json`/`format_stats_line` tolerantes a JSON
+  parcial/antigo via `object_or_empty`/`field_or_null`.
+- **`src/core/target/target.cpp`:** rebuild pós-bone-mix revalida
+  `max_distance_m` e FOV (`extended_fov` se veio de `locked`); falha mantém o
+  alvo anterior e reverte o osso registrado.
+- **`src/core/proc/proc.cpp`:** `enum_modules_psapi` realoca em
+  `ERROR_INSUFFICIENT_BUFFER`/excedente (limite 100000, crescimento 2x) e limita
+  `name`/`path` a `MAX_PATH - 1`.
+- **`src/core/config/config.cpp`:** clamps para `humanizer.base` e 6
+  `per_weapon` (`reaction_ms` 10..1000, min/max 0..1000 com swap, ease 1..10,
+  jitter 0..5, overshoot 0..25, stop 0.03..2.0, miss 0..100, move_time base
+  0..500/por grau 0..100/min 0..1000/max 0..2000 com swap), `aim`
+  (`hysteresis` 1..3, margem 0..10, ratio 0.1..1.0, hp margin 0..100), `mouse`
+  (sensibilidade 0.1..10, yaw/pitch 0.005..0.1, cpd 0..100000, `calibrated`
+  desligado se cpd <= 0), `lost_grace_ms` 0..2000, `correction_gain` 0.05..0.9.
+- **`hub/src-tauri/src/lib.rs` + `Cargo.toml`:** `validate_config` espelha os
+  ranges acima (inclui `seed`, `calibrated_at`/`calibration_build`, min <= max
+  em `base`/`weapons.*`, `stats.dir` não vazio); Job Object
+  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` (`Win32_System_JobObjects`) prendendo
+  `onz-core`/`onz-panel` ao hub (fim de órfãos se o hub morrer).
+- **`hub/ui/app.js`:** `unreachable` (toast warn + estado `sem canal`) também
+  para `updater indisponível` e `falha ao consultar atualização`.
+
+## Verificação
+
+| Checagem | Resultado |
+|---|---|
+| `cmake --build --preset x64-release` | exit 0 (MSVC 14.44 / SDK 10.0.26100) |
+| `ctest --test-dir build\x64-release --output-on-failure` | 1/1 PASS (`onz_core_tests`) |
+| `build\x64-release\bin\onz_tests.exe` | `ONZ core tests: PASS` — 9 grupos (`keys, config, humanizer, override, bones, target, scope, ipc, stats`); novos testes de clamps aim/mouse/base/weapons, rebuild pós-bone-mix, stats (`miss_rate`, cap 1000/truncated, tolerância a JSON parcial, `write_session_stats`) |
+| `cargo test --release --manifest-path hub\src-tauri\Cargo.toml` | 8/8 PASS (validação Rust estendida com rejeições de `aim.hysteresis`, `mouse.counts_per_degree_*`, `humanizer.base.reaction_min_ms`, `humanizer.weapons.awp.ease`, `stats.dir` vazio) |
+| `npm run build` em `hub/` (Tauri `--no-bundle`) | exit 0; `target\release\onz-hub.exe` reconstruído |
+| `node --check hub\ui\app.js` | exit 0 |
+| `python tools\hardening_audit.py --static-only` | `clean` — 51 fontes, core/panel 0 imports proibidos/URLs, hub 54 URLs/0 desconhecidas, 0 processos onz-* |
+| `python tools\build_offsets.py --verify` | `VERIFY OK: 19 globais + 51 campos` |
+| `onz-core --verify --soak 1` | gate disco/runtime ok, 7/7 PASS, `SMOKE OK` |
+| Escrita do `latest.json` em Windows PowerShell 5.1 | `PSVersion=5.1.19041.6456`, início `7B 0D 0A 20` (sem `EF BB BF`), JSON relido ok |
+
+## Limites
+
+- A release `v0.2.0` já publicada mantém o `latest.json` com BOM e o instalador
+  anterior às correções; o gerador corrigido não altera o asset publicado.
+  Republicar exige gerar/assinar novo pacote (`-SignUpdate`, chave privada) e
+  decidir sobre canal acessível (repo público ou endpoint autenticado).
+- Sem validação ao vivo com mouse/teclado físicos (Tier S #2) nesta rodada; o
+  smoke de UI/updater não foi repetido com clique no tray.

@@ -75,8 +75,10 @@ prova, override humano, segurança, visibilidade, ossos + log).
   mantendo o resumo `build · campos · patch`; **CS2** expande só com o jogo
   aberto; **Sessão** expande só quando `onz-core` está anexado (parado vira
   `parada · CS2 aberto, pronto para anexar` ou `parada · sem core/overlay`);
-  **Atualizações** expande só quando há versão disponível, e o check offline
-  colapsa para `sem canal` + `canal offline · offsets locais seguem valendo`.
+  **Atualizações** expande só quando há versão disponível, e o estado
+  `unreachable` (mensagens `sem atualização acessível`, `updater indisponível`
+  ou `falha ao consultar atualização`, por 404 no endpoint privado ou falha do
+  plugin) colapsa para `sem canal` + `canal offline · offsets locais seguem valendo`.
   Transições de estado (CS2 abriu, anexou, update apareceu) descartam o
   expandir/recolher manual anterior e reabrem/fecham sozinhas. **Atividade**
   segue sempre visível na coluna esquerda.
@@ -214,14 +216,18 @@ $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<senha>"
 .\tools\package_release.ps1 -SignUpdate
 ```
 
-> **Limite atual:** o repositório `pomoudoro/onz` é privado e ainda não tem
-> release com `latest.json`. O endpoint público do updater responde sem JSON
-> válido; a UI mostra "sem canal" e os offsets incluídos continuam funcionando.
-> Para ativar updates em produção é preciso publicar uma release com
-> `ONZ-Setup-<ver>.exe` e `latest.json` acessíveis (releases públicas, ou trocar
-> o endpoint por um canal autenticado). O check/instalação contra uma release
-> pública real não foi exercitado nesta rodada; o que foi verificado está na
-> seção de evidências.
+> **Limite atual:** o repositório `pomoudoro/onz` é privado. A release `v0.2.0`
+> foi publicada em 30/12/2026 com `ONZ-Setup-0.2.0.exe`, `.sig` e `latest.json`,
+> mas o GET anônimo do endpoint retorna 404 (o updater estático do Tauri não
+> envia token); a UI mostra "sem canal" e os offsets incluídos continuam
+> funcionando. Além disso, o `latest.json` publicado saiu com BOM UTF-8 (o
+> `Set-Content -Encoding utf8` do Windows PowerShell 5.1 grava BOM e o
+> `serde_json`/updater rejeita) e o instalador `v0.2.0` antecede as correções do
+> S2.1.1; o gerador em `tools/package_release.ps1` já grava UTF-8 sem BOM, mas
+> republicar exige gerar e assinar um novo pacote (`-SignUpdate`). Para ativar
+> updates em produção também é preciso um canal acessível ao cliente (repositório
+> público ou endpoint autenticado). O check/instalação contra uma release
+> pública real segue não exercitado; o que foi verificado está nas evidências.
 
 ## Instalador Inno Setup
 
@@ -297,11 +303,11 @@ cargo test --release --manifest-path hub\src-tauri\Cargo.toml verifies_manifest
 | Hub instalado: `check_build` com CS2 em partida (pid 17320) | `build validada em runtime: Build 27459479 validada em disco + runtime (attach read-only ok)` — ver `docs/validation/hub-s2.3-installed-build.png` |
 | Hub instalado: anexar | `onz-core` + `onz-panel` vivos; core logou `attach ....... ok pid 17320`, `acesso 0x1010`, `runtime gate . build ok signOnState=6`, `modo=live`, guarda de foco; UI `ANEXADO` — ver `hub-s2.3-attached.png` |
 | Hub instalado: desanexar | core logou `parada ........ solicitada pelo hub; soltando botoes`, encerrou sessão de 24,6 s/3070 ticks/0 falhas de leitura, 0 sends (CS2 desfocado/suprimido), gravou stats; core e panel encerrados, hub permaneceu |
-| Hub: verificar atualização | sem release pública no repo privado → mensagem honesta `sem atualização acessível no canal de releases: Could not fetch a valid release JSON from the remote` |
+| Hub: verificar atualização | release `v0.2.0` publicada no repo privado, mas GET anônimo do `latest.json` retorna 404 → mensagem honesta `sem atualização acessível no canal de releases: Could not fetch a valid release JSON from the remote` (estado `unreachable`/`sem canal`) |
 | Desinstalação silenciosa | exit 0; diretório de instalação removido por completo (incluindo `stats/`, sem `local.json` no teste) |
 | Hub v0.2: `ctest` + `cargo test` + `npm run build` (30/12) | `ctest` 1/1 (`onz_core_tests`, 7 grupos, inclui `up_arrow`/`down_arrow`/`left_arrow`/`right_arrow`), `cargo test --release` **8/8 PASS** com `ONZ_TEST_SIGNED_MANIFEST` (inclui validação de setas com underscore), `node --check hub/ui/app.js` exit 0 e hub rebuildado |
 | Hub v0.2: captura de teclas (input sintético `mouse_event`/`keybd_event` com o hub em foco) | `xbutton2` manteve o campo e acendeu dirty; `h` capturou no triggerbot; `Esc` cancelou sem alterar; clique esquerdo em área neutra devolveu `reserved` com toast; **Restaurar padrão** voltou `xbutton1`; **Descartar mudanças** abriu o modal e restaurou o formulário; log registrou os motivos de captura |
-| Hub v0.2: UX dos cards do Início | 01/02 recolhidos com pacote/build ok, 03 CS2 expandido com jogo aberto, 04 Sessão recolhida (`parada · CS2 aberto, pronto para anexar`) e expansível/recolhível por clique, 05 Atualizações recolhida em `não checado` e depois do check offline em `sem canal`/`canal offline · offsets locais seguem valendo`; capturas em `docs/validation/hub-v0.2-{inicio,teclas,diag,confirm}.png` |
+| Hub v0.2: UX dos cards do Início | 01/02 recolhidos com pacote/build ok, 03 CS2 expandido com jogo aberto, 04 Sessão recolhida (`parada · CS2 aberto, pronto para anexar`) e expansível/recolhível por clique, 05 Atualizações recolhida em `não checado` e depois do check offline em `sem canal`/`canal offline · offsets locais seguem valendo` (o badging `unreachable` do S2.1.1 também cobre `updater indisponível` e `falha ao consultar atualização`); capturas em `docs/validation/hub-v0.2-{inicio,teclas,diag,confirm}.png` |
 | Reempacote v0.2 (UX/keybinds, 30/12) | `tools/package_release.ps1 -SignUpdate`: stage 14 arquivos/15,1 MB com `config\presets\*.json`; `ONZ-Setup-0.2.0.exe` 5,3 MB (sha256 `0C430BF7…`) assinado; `.sig` + `latest.json` com assinatura idêntica; hub do stage == `target\release\onz-hub.exe` (sha256 `A56DB09B…`) |
 | Instalação silenciosa em dir temp (pacote novo) | exit 0; 15 arquivos; presets presentes; `onz-hub.exe` instalado == stage (sha256); `onz-core 0.2.0`; `--verify --soak 1` 7/7 PASS `SMOKE OK`; desinstalação exit 0 removeu o diretório |
 | Instalação silenciosa sobre `%LOCALAPPDATA%\Programs\ONZ` | exit 0; `config\local.json` e `stats\last-session.json` preservados (sha256 idênticos); `config\presets\{casual,pro,streamer,rage}.json` presentes; `onz-hub.exe` instalado == stage (sha256); `local.json` v3 calibrado (`fov 8.0`) preservado |
@@ -314,12 +320,37 @@ cargo test --release --manifest-path hub\src-tauri\Cargo.toml verifies_manifest
 | Instalação silenciosa em dir temp (S2.4) | exit 0; 15 arquivos; 4 presets v5; `onz-hub.exe` e `bin\onz-panel.exe` == stage; `onz-core --verify --soak 1` 7/7 PASS `SMOKE OK`; `--dry-run --preset casual --duration 2` 250 ticks/0 falhas/0 sends; desinstalação exit 0 removeu o diretório |
 | Sobre-instalação em `%LOCALAPPDATA%\Programs\ONZ` (S2.4) | exit 0; `config\local.json` (v4 em disco, sha256 `4E2D1E6D…`) e `stats\last-session.json` (sha256 `00C93FFA…`) preservados idênticos; `onz-hub.exe`, `bin\onz-core.exe`, `bin\onz-panel.exe`, `config/default.json` e presets iguais ao stage |
 
+### Correções S2.1.1 (30/12/2026)
+
+- **Job Object no hub:** `spawn_attach` cria um Job com
+  `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` e atribui `onz-core` e `onz-panel`; se o
+  hub morrer/crashar sem `stop_runtime`, o fechamento do handle encerra os
+  filhos órfãos (`Win32_System_JobObjects` em `windows-sys`).
+- **Validação espelhada:** `validate_config` cobre `aim` completo
+  (`hysteresis`, margem, `distance_switch_ratio`, `hp_switch_margin`), `mouse`
+  (sensibilidade, eixos, contagem por grau, `calibrated` exige cpd > 0,
+  `calibrated_at`, `calibration_build`), `humanizer.seed`/`lost_grace_ms`/
+  `correction_gain`/`base`/`weapons.*` (6 armas, 12 campos, min ≤ max) e
+  `stats.dir`, com testes Rust de regressão.
+- **Updater na UI:** `app.js` classifica `updater indisponível` e
+  `falha ao consultar atualização` como `unreachable` (toast warn e estado
+  `sem canal`), não só `sem atualização acessível`.
+- **`latest.json`:** `tools/package_release.ps1` grava com
+  `File.WriteAllText` + `UTF8Encoding($false)`; conferido em Windows PowerShell
+  5.1 (primeiro byte `7B`, sem `EF BB BF`).
+- **Evidência:** `ctest` 1/1 (9 grupos), `cargo test --release` 8/8, `npm run
+  build` (Tauri `--no-bundle`) ok, `node --check hub/ui/app.js` exit 0; ver
+  [validation.md](validation.md) seção S2.1.1.
+
 ### Limites do que foi verificado
 
 - **Updater ponta a ponta:** o download/instalação via `latest.json` de uma
-  release pública não foi exercitado (repo privado, sem release). Foram
+  release pública não foi exercitado. A release `v0.2.0` existe no repo privado,
+  mas o GET anônimo retorna 404 e o `latest.json` publicado tem BOM UTF-8
+  (gerador corrigido no S2.1.1; pacote ainda não republicado). Foram
   verificados: pubkey ↔ par de chaves, assinatura do instalador (`--app-version`),
-  formato do `latest.json`, e o instalador Inno silencioso que o fluxo executa.
+  gravação UTF-8 sem BOM do `latest.json` em Windows PowerShell 5.1, formato do
+  `latest.json`, e o instalador Inno silencioso que o fluxo executa.
 - **Tray:** o menu/ícone compila e o app roda sem erro, mas clique nos itens do
   tray não foi automatizado; anexar/desanexar foi exercitado pela UI.
 - **Input ao vivo pelo hub:** no teste de anexar pelo hub o CS2 estava

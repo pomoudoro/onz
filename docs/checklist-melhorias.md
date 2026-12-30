@@ -19,7 +19,7 @@ Fora do lote: hardening/auditoria estilo-VAC (S2.4 do plano) e pesquisa S3.
 | 8 | Refinos de humanizer e perfis | feito | `src/core/human/human.{hpp,cpp}`, `config/default.json` | `core_tests` grupos `humanizer`/`config` |
 | 9 | Config v4 + migração + validação | feito | `src/core/config/config.{hpp,cpp}`, `hub/src-tauri/src/lib.rs` | `core_tests` grupo `config`; teste Rust `presets_validate_and_migrate_old_local_config` |
 | 10 | Presets por público | feito | `config/presets/{casual,pro,streamer,rage}.json` | teste Rust de presets; dry-run CLI nos 4 + default/local |
-| 11 | Testes C++ do core | feito | `tests/core_tests.cpp`, `CMakeLists.txt` | `ctest` 1/1; 7 grupos PASS |
+| 11 | Testes C++ do core | feito | `tests/core_tests.cpp`, `CMakeLists.txt` | `ctest` 1/1; 9 grupos PASS |
 | 12 | Hub: editor v4, presets, stats v3 | feito | `hub/src-tauri/src/lib.rs`, `hub/ui/{index.html,app.js,styles.css}` | `cargo test --release` 8/8; `node --check hub/ui/app.js`; QA visual |
 | 13 | Instalador/pacote com presets | feito | `tools/package_release.ps1`, `installer/onz.iss` | `package_release.ps1 -SignUpdate`; instalação silenciosa em dir temp |
 | 14 | Docs (checklist, README, hub, validation, offsets) | feito | `docs/` | revisão neste lote |
@@ -139,8 +139,9 @@ Fora do lote: hardening/auditoria estilo-VAC (S2.4 do plano) e pesquisa S3.
 
 ### 11–13. Testes, hub e pacote
 
-- `tests/core_tests.cpp` — 7 grupos: `keys`, `config`, `humanizer`, `override`,
-  `bones`, `target`, `scope`; registrado no CTest como `onz_core_tests` (1/1).
+- `tests/core_tests.cpp` — 9 grupos: `keys`, `config`, `humanizer`, `override`,
+  `bones`, `target`, `scope`, `ipc`, `stats`; registrado no CTest como
+  `onz_core_tests` (1/1).
 - Hub: `validate_config` v4, `validate_key_bindings`, `PresetView`/`read_presets`/
   `apply_preset`, `SessionSummary`/stats v3 com os novos contadores, UI com 3 abas
   (Início, Configuração, Diagnóstico), cards de Mira/Humanizer/RCS/Scope/
@@ -157,7 +158,9 @@ Fora do lote: hardening/auditoria estilo-VAC (S2.4 do plano) e pesquisa S3.
   aberto, sessão anexada, atualização disponível) e aceitam expandir/recolher
   manual por clique no cabeçalho (transições de estado descartam o override
   manual). O check de atualização offline colapsa o card 05 em `sem canal` +
-  `canal offline · offsets locais seguem valendo`.
+  `canal offline · offsets locais seguem valendo` (o estado `unreachable`
+  também reconhece `updater indisponível` e `falha ao consultar atualização`
+  após o S2.1.1).
 - **Teclas & panic:** chips das binds ativas, botão **Capturar** por campo
   (backend Rust `capture_next_key`/`cancel_key_capture` com polling de
   `GetAsyncKeyState` a cada 6 ms e `GetForegroundWindow` conferido pelo PID do
@@ -178,7 +181,7 @@ Fora do lote: hardening/auditoria estilo-VAC (S2.4 do plano) e pesquisa S3.
 
 | Checagem | Resultado |
 |---|---|
-| `ctest --test-dir build\x64-release --output-on-failure` | 1/1 passed (`onz_core_tests`, 7 grupos; `keys` inclui setas com underscore) |
+| `ctest --test-dir build\x64-release --output-on-failure` | 1/1 passed (`onz_core_tests`, 9 grupos atuais; na rodada v0.2 eram 7; `keys` inclui setas com underscore) |
 | `cargo test --release` com `ONZ_TEST_SIGNED_MANIFEST` | 8/8 passed (inclui validação v4 com `left_arrow`/`up_arrow`) |
 | `python tools\build_offsets.py --verify` | `VERIFY OK: 19 globais + 51 campos` |
 | `onz-core --verify --soak 2` (repo) | gate ok, 7/7 PASS, `SMOKE OK` |
@@ -187,7 +190,7 @@ Fora do lote: hardening/auditoria estilo-VAC (S2.4 do plano) e pesquisa S3.
 | Instalação silenciosa em dir temp | exit 0; 15 arquivos; layout com `config\presets\{casual,pro,streamer,rage}.json`; `onz-hub.exe` == stage (sha256); `onz-core 0.2.0`; `--verify --soak 1` 7/7 PASS `SMOKE OK`; desinstalação exit 0 e removeu o diretório |
 | Instalação silenciosa sobre `%LOCALAPPDATA%\Programs\ONZ` | exit 0; `config\local.json` e `stats\last-session.json` preservados (sha256 idênticos); presets e hub novo instalados; hub abriu com cards v0.2 (`docs/validation/hub-v0.2-installed.png`) |
 | QA de captura de teclas (input sintético) | `xbutton2` capturado e dirty; `h` no triggerbot; `Esc` cancela; esquerdo em área neutra devolve `reserved` com toast; **Restaurar padrão** volta `xbutton1`; **Descartar mudanças** abre modal e restaura |
-| QA visual dos cards do Início | 01/02 recolhidos, 03 expandido com CS2 aberto, 04 recolhido e alternável por clique, 05 recolhido em `não checado` e depois `sem canal` offline; capturas `docs/validation/hub-v0.2-*.png` |
+| QA visual dos cards do Início | 01/02 recolhidos, 03 expandido com CS2 aberto, 04 recolhido e alternável por clique, 05 recolhido em `não checado` e depois `sem canal` offline (estado `unreachable`, ampliado no S2.1.1); capturas `docs/validation/hub-v0.2-*.png` |
 
 ## Limites (o que não foi verificado neste lote)
 
@@ -197,8 +200,10 @@ Fora do lote: hardening/auditoria estilo-VAC (S2.4 do plano) e pesquisa S3.
   com cliques reais nesta rodada. A validação ao vivo de mira/RCS/scope/
   triggerbot continua sendo a S2.3 em [validation.md](validation.md).
 - **S2.4 do plano (hardening/auditoria estilo-VAC):** não executado — pendente.
-- **Updater ponta a ponta / tray:** mesmos limites de [hub.md](hub.md) (repo
-  privado sem release pública).
+- **Updater ponta a ponta / tray:** mesmos limites de [hub.md](hub.md) — a
+  release `v0.2.0` foi publicada no repo privado, mas o GET anônimo retorna 404
+  e o `latest.json` publicado saiu com BOM UTF-8 (gerador corrigido no S2.1.1;
+  pacote ainda não republicado).
 - **FACEIT/GC:** fora do B1 usermode; o plano de pesquisa 2PC/HID é separado.
 
 ---
@@ -263,7 +268,7 @@ limites completos em [hardening.md](hardening.md).
 | 3 | Baseline no CS2 em partida | feito | `%TEMP%\opencode\hardening_baseline_s24.{json,log}` | pid 17320 `signOnState=6`; `clean`/0 achados; 191 módulos (0 `onz-*`), 200 regiões exec/108 666 páginas, 17 DLLs/101 hooks todos do `gameoverlayrenderer64.dll`, IAT 45 484/45 484, 19 handles de sistema/auditoria (0 ONZ), 0 processos/conexões ONZ |
 | 4 | Prova com `onz-core` anexado | feito | `%TEMP%\opencode\hardening_with_core_s24.{json,log}`, `core_attached_s24.log` | `--dry-run --pid 17320 --preset casual --duration 40`: 5 000 ticks/0 falhas/0 sends; auditoria `clean`; +1 handle apenas `onz-core.exe 0x1010`; módulos/regiões/integridade/IAT idênticos; 0 conexões |
 | 5 | Runtime `onz-panel`/`onz-hub` | feito | `panel_s24.log`; `runtime_net_check` | painel `--pid 17320 --duration 5` anexou `0x1010`, overlay ativo, 0 conexões (pid 5596); hub do stage rodou 5 s com 0 conexões (pid 3392) |
-| 6 | Testes/rebuild | feito | `ctest`, `cargo test`, `npm run build`, `node --check` | `ctest` 1/1 PASS (7 grupos); `cargo test --release` 8/8 PASS; hub rebuildado (`--no-bundle`); `node --check hub/ui/app.js` exit 0 |
+| 6 | Testes/rebuild | feito | `ctest`, `cargo test`, `npm run build`, `node --check` | `ctest` 1/1 PASS (9 grupos atuais; 7 na rodada S2.4); `cargo test --release` 8/8 PASS; hub rebuildado (`--no-bundle`); `node --check hub/ui/app.js` exit 0 |
 | 7 | Pacote assinado + instalação | feito | `dist/ONZ-Setup-0.2.0.exe`, `docs/validation.md`, `docs/hub.md` | `-SignUpdate`: stage 14 arquivos/15,11 MB; instalador 5 530 635 B sha256 `CB56B34B…`; `.sig` + `latest.json` idênticos; temp install 15 arquivos, `--verify --soak 1` 7/7 PASS, dry-run casual 250 ticks/0 falhas, uninstall ok; sobre-instalação preservou `config\local.json` e `stats\last-session.json` (sha256 idênticos) |
 | 8 | Documentação | feito | `docs/hardening.md`, `README.md`, `docs/validation.md`, `docs/hub.md`, este checklist | saídas reais, hashes, achados do ambiente, limites e comandos |
 
@@ -305,7 +310,7 @@ session stats no HUD, toggle on-air/stream-proof por tecla e IPC named pipe
 | 4 | IPC named pipe JSON (`\\.\pipe\onz-core`), core dono do config, hot-swap, status ~200 ms, reconexão | feito | `src/core/ipc/ipc.{hpp,cpp}`, `src/panel/panel_ipc.{hpp,cpp}`, `src/core/main.cpp` | IPC real com CS2 em partida: ping/status/get/set válido→aplicado+persistido+log hot-swap; rejeições sem tocar disco; preset/reset/reconexão/panic/rearm/stop com stats |
 | 5 | HUD com stats da sessão, ESP (caixas/HP/esqueleto/snaplines/labels/FOV/crosshair) e aba VISUAL runtime | feito | `src/panel/esp.{hpp,cpp}`, `main.cpp`, `panel_state.hpp` | HUD online/pid/uptime/gates/teclas/sessão/fps/stream-proof; cores por visibilidade/aliado/alvo; flags `--no-*`/`--all` |
 | 6 | Toggle on-air/stream-proof (F8 + VISUAL), fallback offline e aba AC/INFO | feito | `overlay.cpp`, `menu.cpp`, `menu_info.cpp`, `main.cpp` | log `overlay ...... stream-proof ON/OFF`; fallback `stats/last-session.json`; AC com gates/checks/hardening; INFO com produto/sessão/caminhos |
-| 7 | Config JSON exportado/testado + testes IPC C++ | feito | `src/core/config/config.{hpp,cpp}`, `tests/core_tests.cpp`, `CMakeLists.txt` | `ctest` 1/1; `onz_tests` 8 grupos PASS (`keys, config, humanizer, override, bones, target, scope, ipc`) |
+| 7 | Config JSON exportado/testado + testes IPC C++ | feito | `src/core/config/config.{hpp,cpp}`, `tests/core_tests.cpp`, `CMakeLists.txt` | `ctest` 1/1; `onz_tests` 9 grupos PASS (`keys, config, humanizer, override, bones, target, scope, ipc, stats`) |
 | 8 | Hardening estático + pacote assinado + instalação/sobre-instalação | feito | `tools/hardening_audit.py`, `dist/ONZ-Setup-0.2.0.exe`, `docs/panel.md` | `--static-only` **clean** (51 arquivos, core/panel 0 URLs/imports proibidos); instalador 5 838 274 B sha256 `6BD5A1AF…`; temp install 15 arquivos, `--verify --soak 1` 7/7 PASS, dry-run 250 ticks; sobre-instalação preservou `local.json`/`last-session.json` |
 
 ## Notas do lote S2.1
@@ -331,3 +336,28 @@ session stats no HUD, toggle on-air/stream-proof por tecla e IPC named pipe
 - **Limites:** validação de UI usou input sintético (Insert/clique/F8) apenas
   como smoke; a sessão ao vivo com mouse/teclado físicos (Tier S #2) segue
   pendente. `local.json` instalado continua v4 em disco (migra em memória).
+
+---
+
+# Correções S2.1.1 pós-revisão (30/12/2026)
+
+Achados da revisão do S2.1 corrigidos sem mudar o contrato B1: `latest.json`
+UTF-8 sem BOM (testado em Windows PowerShell 5.1), Job Object
+`KILL_ON_JOB_CLOSE` para `onz-core`/`onz-panel` no hub, `validate_config` Rust e
+clamps C++ espelhados (`aim`, `mouse`, `humanizer.base`/`weapons.*`), panic/rearm
+locais atualizando `kf`/`status_kf`, status IPC inicializado sem corrida,
+drenagem de `finished_` por tick, `miss_rate` sobre `misses_settled` + cap de
+1000 engajamentos (`engagements_truncated`/`engagements_limit`), leitura
+tolerante de stats antigos, rebuild pós-bone-mix revalidando distância/FOV com
+rollback, `enum_modules_psapi` com realocação/clamps, `cmd_stats` com
+`try/catch` e badging `unreachable` no updater da UI.
+
+Verificação: `ctest` 1/1 (9 grupos PASS, inclui `stats` e novos clamps/rebuild),
+`cargo test --release` 8/8, `npm run build` ok, `node --check` exit 0, hardening
+`--static-only` clean, offsets `--verify` OK (19+51) e `onz-core --verify
+--soak 1` 7/7 PASS `SMOKE OK`. Evidência completa em
+[validation.md](validation.md) seção S2.1.1.
+
+Limites: a release `v0.2.0` publicada mantém o `latest.json` com BOM e o
+instalador pré-correções (republicar exige novo pacote assinado e decisão sobre
+canal público/autenticado); sem validação ao vivo com input físico nesta rodada.

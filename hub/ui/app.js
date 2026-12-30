@@ -552,7 +552,8 @@ const actions = {
     const res = await invoke("check_update");
     updateAvailable = !!res.available;
     addLog(res.message + (res.notes ? ` — ${res.notes}` : ""), res.available ? "ok" : "info");
-    toast(res.message, res.available ? "ok" : res.message.startsWith("sem atualização acessível") ? "warn" : "info");
+    const unreachable = res.message.startsWith("sem atualização acessível") || res.message.startsWith("updater indisponível") || res.message.startsWith("falha ao consultar atualização");
+    toast(res.message, res.available ? "ok" : unreachable ? "warn" : "info");
     if (res.available) {
       const b = $("#btn-install-update");
       b.hidden = false;
@@ -560,7 +561,6 @@ const actions = {
     } else {
       $("#btn-install-update").hidden = true;
     }
-    const unreachable = res.message.startsWith("sem atualização acessível");
     setUpdateStatus(res.available ? "available" : unreachable ? "unreachable" : "ok", res.version);
     applyAvailability();
   },

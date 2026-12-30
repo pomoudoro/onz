@@ -384,14 +384,17 @@ TargetView TargetSelector::select(const EntitySnapshot& snap, const EntityReader
     }
 
     std::optional<TargetCandidate> chosen;
+    bool chosen_from_locked = false;
     if (locked) {
         if (!best || (best->entity_index == locked->entity_index && best->pawn == locked->pawn)) {
             chosen = locked;
+            chosen_from_locked = true;
             out.grace = locked_grace;
         } else if (better(cfg.mode, *best, *locked, cfg)) {
             chosen = best;
         } else {
             chosen = locked;
+            chosen_from_locked = true;
             out.stuck = true;
             out.grace = locked_grace;
         }
@@ -415,19 +418,30 @@ TargetView TargetSelector::select(const EntitySnapshot& snap, const EntityReader
                 locked_bone_ = picked;
                 have_locked_bone_ = true;
                 last_bone_ = picked;
-                // Recalcula o candidato com o osso sorteado (o ponto muda).
+                // Recalcula o candidato com o osso sorteado (o ponto muda) e
+                // revalida distancia/FOV; se falhar, mantem o alvo anterior sem
+                // trocar o osso registrado.
+                bool rebuilt_ok = false;
+                const float fov_limit = chosen_from_locked ? extended_fov : fov;
                 for (const auto& p : snap.players) {
                     if (p.entity_index != out.target.entity_index || p.pawn != out.target.pawn) continue;
                     TargetCandidate rebuilt;
                     if (build_candidate(p, *local, reader, view_angles, view_matrix, width, height, cfg, picked,
                                         rebuilt)) {
-                        rebuilt.visible = out.target.visible;
-                        out.target = rebuilt;
-                    } else {
-                        out.target.bone = picked;
-                        out.target.requested_bone = picked;
+                        const bool dist_ok =
+                            !(cfg.max_distance_m > 0.0f && rebuilt.distance * 0.0254f > cfg.max_distance_m);
+                        if (dist_ok && rebuilt.fov_deg <= fov_limit) {
+                            rebuilt.visible = out.target.visible;
+                            out.target = rebuilt;
+                            rebuilt_ok = true;
+                        }
                     }
                     break;
+                }
+                if (!rebuilt_ok) {
+                    locked_bone_ = out.target.requested_bone;
+                    have_locked_bone_ = true;
+                    last_bone_ = locked_bone_;
                 }
             }
         } else {

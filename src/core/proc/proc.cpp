@@ -97,13 +97,37 @@ bool open_process(DWORD pid, ProcessHandle& out, std::string& err) {
 }
 
 static bool enum_modules_psapi(HANDLE process, std::vector<ModuleInfo>& out, std::string& err) {
+    constexpr size_t kMaxModules = 100000;
     std::vector<HMODULE> modules(1024);
     DWORD needed = 0;
-    if (!EnumProcessModulesEx(process, modules.data(),
-                              static_cast<DWORD>(modules.size() * sizeof(HMODULE)), &needed,
-                              LIST_MODULES_ALL)) {
-        err = fmt("EnumProcessModulesEx falhou (erro %lu)", GetLastError());
-        return false;
+    for (;;) {
+        DWORD got = 0;
+        const BOOL ok = EnumProcessModulesEx(process, modules.data(),
+                                             static_cast<DWORD>(modules.size() * sizeof(HMODULE)), &got,
+                                             LIST_MODULES_ALL);
+        if (!ok) {
+            const DWORD e = GetLastError();
+            if (e == ERROR_INSUFFICIENT_BUFFER && got > 0) {
+                const size_t required = static_cast<size_t>(got / sizeof(HMODULE)) + 1;
+                if (required > kMaxModules) {
+                    err = fmt("EnumProcessModulesEx: lista de modulos excede o limite (%zu)", required);
+                    return false;
+                }
+                const size_t grown = std::max(required, modules.size() * 2);
+                modules.resize(std::min(grown, kMaxModules));
+                continue;
+            }
+            err = fmt("EnumProcessModulesEx falhou (erro %lu)", e);
+            return false;
+        }
+        needed = got;
+        const size_t fit_capacity = modules.size();
+        if (static_cast<size_t>(needed) > fit_capacity * sizeof(HMODULE) && fit_capacity < kMaxModules) {
+            const size_t required = static_cast<size_t>(needed) / sizeof(HMODULE) + 1;
+            modules.resize(std::min(std::max(required, fit_capacity * 2), kMaxModules));
+            continue;
+        }
+        break;
     }
     const size_t count = std::min<size_t>(modules.size(), needed / sizeof(HMODULE));
     out.clear();
@@ -116,10 +140,10 @@ static bool enum_modules_psapi(HANDLE process, std::vector<ModuleInfo>& out, std
         wchar_t path[MAX_PATH]{};
         const DWORD path_len = GetModuleFileNameExW(process, modules[i], path, MAX_PATH);
         ModuleInfo mi;
-        mi.name.assign(name, name_len);
+        mi.name.assign(name, std::min<size_t>(name_len, MAX_PATH - 1));
         mi.base = reinterpret_cast<uintptr_t>(info.lpBaseOfDll);
         mi.size = static_cast<uint32_t>(info.SizeOfImage);
-        mi.path.assign(path, path_len);
+        mi.path.assign(path, std::min<size_t>(path_len, MAX_PATH - 1));
         out.push_back(std::move(mi));
     }
     return true;

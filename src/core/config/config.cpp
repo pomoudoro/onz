@@ -5,11 +5,13 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
 #include <fstream>
 #include <system_error>
+#include <utility>
 
 namespace onz {
 
@@ -62,6 +64,23 @@ json params_to_json(const HumanParams& p) {
 }
 
 const char* kWeaponKeys[kWeaponProfileCount] = {"ak", "m4", "awp", "ssg", "pistol", "deagle"};
+
+void clamp_human_params(HumanParams& p) {
+    p.reaction_ms = clampf(p.reaction_ms, 10.0f, 1000.0f);
+    p.reaction_min_ms = clampf(p.reaction_min_ms, 0.0f, 1000.0f);
+    p.reaction_max_ms = clampf(p.reaction_max_ms, 0.0f, 1000.0f);
+    if (p.reaction_min_ms > p.reaction_max_ms) std::swap(p.reaction_min_ms, p.reaction_max_ms);
+    p.ease = clampf(p.ease, 1.0f, 10.0f);
+    p.jitter_deg = clampf(p.jitter_deg, 0.0f, 5.0f);
+    p.overshoot_pct = clampf(p.overshoot_pct, 0.0f, 25.0f);
+    p.stop_radius_deg = clampf(p.stop_radius_deg, 0.03f, 2.0f);
+    p.miss_pct = clampf(p.miss_pct, 0.0f, 100.0f);
+    p.move_time_base_ms = clampf(p.move_time_base_ms, 0.0f, 500.0f);
+    p.move_time_per_deg_ms = clampf(p.move_time_per_deg_ms, 0.0f, 100.0f);
+    p.move_time_min_ms = clampf(p.move_time_min_ms, 0.0f, 1000.0f);
+    p.move_time_max_ms = clampf(p.move_time_max_ms, 0.0f, 2000.0f);
+    if (p.move_time_min_ms > p.move_time_max_ms) std::swap(p.move_time_min_ms, p.move_time_max_ms);
+}
 
 }  // namespace
 
@@ -511,8 +530,24 @@ bool config_from_json(const json& j, Config& out, std::string& err) {
         if (c.aim.target.bone != kBoneHead && c.aim.target.bone != kBoneNeck && c.aim.target.bone != kBoneChest) {
             c.aim.target.bone = kBoneHead;
         }
+        c.aim.target.hysteresis = clampf(c.aim.target.hysteresis, 1.0f, 3.0f);
+        c.aim.target.hysteresis_margin_deg = clampf(c.aim.target.hysteresis_margin_deg, 0.0f, 10.0f);
+        c.aim.target.distance_switch_ratio = clampf(c.aim.target.distance_switch_ratio, 0.1f, 1.0f);
+        c.aim.target.hp_switch_margin = std::clamp(c.aim.target.hp_switch_margin, 0, 100);
         c.aim.target.visibility_grace_ms = clampf(c.aim.target.visibility_grace_ms, 0.0f, 1000.0f);
         c.aim.target.max_distance_m = clampf(c.aim.target.max_distance_m, 0.0f, 500.0f);
+        c.mouse.sensitivity = clampf(c.mouse.sensitivity, 0.1f, 10.0f);
+        c.mouse.m_yaw = clampf(c.mouse.m_yaw, 0.005f, 0.1f);
+        c.mouse.m_pitch = clampf(c.mouse.m_pitch, 0.005f, 0.1f);
+        c.mouse.counts_per_degree_x = clampf(c.mouse.counts_per_degree_x, 0.0f, 100000.0f);
+        c.mouse.counts_per_degree_y = clampf(c.mouse.counts_per_degree_y, 0.0f, 100000.0f);
+        if (c.mouse.calibrated && (c.mouse.counts_per_degree_x <= 0.0f || c.mouse.counts_per_degree_y <= 0.0f)) {
+            c.mouse.calibrated = false;
+        }
+        c.humanizer.lost_grace_ms = clampf(c.humanizer.lost_grace_ms, 0.0f, 2000.0f);
+        c.humanizer.correction_gain = clampf(c.humanizer.correction_gain, 0.05f, 0.9f);
+        clamp_human_params(c.humanizer.base);
+        for (auto& wp : c.humanizer.per_weapon) clamp_human_params(wp);
         c.humanizer.correction_tau_ms = clampf(c.humanizer.correction_tau_ms, 1.0f, 200.0f);
         c.humanizer.duration_jitter_pct = clampf(c.humanizer.duration_jitter_pct, 0.0f, 50.0f);
         c.humanizer.arc_pct = clampf(c.humanizer.arc_pct, 0.0f, 50.0f);

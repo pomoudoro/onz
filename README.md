@@ -79,7 +79,7 @@ src/core/                            onz-core.exe (C++20, Win32, namespace onz::
   config/ stats/                     config JSON e estatísticas de sessão
 src/panel/                            onz-panel.exe (overlay Dear ImGui + D3D11, menu 6 abas, IPC)
 src/core/ipc/                        named pipe JSON core ↔ painel (CoreIpcServer/IpcClient)
-tests/core_tests.cpp                 testes C++ do core (8 grupos, registrado no CTest)
+tests/core_tests.cpp                 testes C++ do core (9 grupos, registrado no CTest)
 hub/                                 onz-hub (Tauri 2): UI estática + backend Rust + tray/updater
 installer/onz.iss                     instalador Inno Setup per-user (sem admin)
 tools/package_release.ps1             build + stage + ISCC + assinatura minisign/latest.json
@@ -140,9 +140,12 @@ admin) ou rode `hub\src-tauri\target\release\onz-hub.exe` após o build. Fluxo d
 runtime) → **Sincronizar offsets** (incluídos da build 27459479 ou feed Ed25519) →
 **03 CS2** → **04 Jogar agora** (anexa core + overlay; desanexar/fechar pelo
 tray sinaliza `--stop-event` e solta os botões). **05 Atualizações** consulta o
-updater assinado do Tauri 2 (GitHub Releases `latest.json`; o repo privado ainda
-não tem release pública, então a UI informa "sem canal" e os offsets incluídos
-seguem funcionando).
+updater assinado do Tauri 2 (GitHub Releases `latest.json`; a release `v0.2.0`
+existe no repo privado, mas o endpoint público responde 404 para clientes sem
+token, então a UI informa "sem canal" e os offsets incluídos seguem funcionando.
+O `latest.json` publicado saiu com BOM UTF-8 e o instalador `v0.2.0` antecede as
+correções do S2.1.1; o gerador foi corrigido para UTF-8 sem BOM e um novo pacote
+assinado precisa ser republicado para o updater funcionar ponta a ponta).
 
 Na aba **Início**, os cards 01–05 usam divulgação progressiva: instalação ok,
 build ok, sessão parada e atualizações sem canal ficam recolhidos numa linha
@@ -342,7 +345,7 @@ de scope engolidos; total S2.3 **84 tiros/81 hits (96,4%)**. Metodologia, tabela
 por sessão e limites em [docs/validation.md](docs/validation.md); evidência bruta
 em `docs/validation/`.
 
-Validação S2.3 — hub/instalador (30/12/2026): backend Rust **5/5 testes**
+Validação S2.3 — hub/instalador (30/12/2026): backend Rust com 5 testes na S2.3 e **8/8 no lote final** (ver refinamentos v0.2)
 (manifesto Ed25519 válido/adulterado/chave errada, feed HTTP local baixando e
 validando sha256 antes de gravar, path traversal recusado, build alvo e assinatura
 real conferida contra a pubkey embutida); `ONZ-Setup-0.2.0.exe` (5,2 MB) instalado
@@ -353,12 +356,13 @@ hub instalado: `check_build` **runtime ok**, anexar deixou core+panel vivos
 `parada ........ solicitada pelo hub; soltando botoes` e encerrou a sessão com
 0 falhas de leitura; desinstalação silenciosa removeu o diretório por completo.
 O updater contra release pública e cliques no tray não foram exercitados (repo
-privado sem release); detalhes, capturas e limites em [docs/hub.md](docs/hub.md).
+privado; a release `v0.2.0` foi publicada depois, mas o GET anônimo do
+`latest.json` retorna 404); detalhes, capturas e limites em [docs/hub.md](docs/hub.md).
 
 Validação dos refinamentos v0.2/config v4 (30/12/2026, detalhes em
-[docs/checklist-melhorias.md](docs/checklist-melhorias.md)): testes C++ **7/7
+[docs/checklist-melhorias.md](docs/checklist-melhorias.md)): testes C++ **9
 grupos PASS** (`ctest` 1/1: keys, config, humanizer, override, bones, target,
-scope); backend do hub **8/8** (`cargo test --release`, inclui validação v4,
+scope, ipc, stats); backend do hub **8/8** (`cargo test --release`, inclui validação v4,
 presets/migração e escrita atômica com backup); offsets `--verify` **19 globais
 + 51 campos**; `onz-core --verify --soak 2` 7/7 PASS `SMOKE OK`; dry-run CLI 2 s
 em default/local, casual, pro, streamer e rage com exit 0 e 0 falhas de leitura;
@@ -414,7 +418,7 @@ máximo 2,042° → 1,183°, pico 255 → 148°/s, aquisição 448 → 368 ms; a
 o movimento, 472 ms de aquisição); detector — movimento próprio com 0–2 ticks de
 latência, jitter e 250 Hz = 0 disparos, micro-ajustes (0,4° + 0,2°/tick por 1 s)
 = 0, takeover a 40°/s dispara em 64 ms (2,56° acumulados) e 10–20°/s nunca
-disparam. `ctest` 1/1 PASS (7 grupos), `cargo test --release` 8/8, dry-run com o
+disparam. `ctest` 1/1 PASS (9 grupos), `cargo test --release` 8/8, dry-run com o
 `local.json` v4 real migrou em memória (`override=sim(acum 2.5deg/80ms pausa
 300ms)`). Pacote `-SignUpdate`: `ONZ-Setup-0.2.0.exe` 5.531.315 bytes (sha256
 `D47E100944DF00D47F2115DF286CC24DB7B1AF1B49F986F3379AD2BE2667F728`), stage 14
@@ -453,8 +457,8 @@ Painel Dear ImGui/D3D11 + IPC S2.1 (30/12/2026): `onz-panel` reescrito com
 overlay ImGui v1.93.1 + D3D11, menu de 6 abas, editor/presets/hotkeys via named
 pipe `\\.\pipe\onz-core` (core dono do config, hot-swap em runtime), HUD de
 sessão, ESP e stream-proof por F8 — detalhes em [docs/panel.md](docs/panel.md).
-`ctest` 1/1 e `onz_tests` 8 grupos PASS (`keys, config, humanizer, override,
-bones, target, scope, ipc`); hardening `--static-only` **clean** (fonte 51
+`ctest` 1/1 e `onz_tests` 9 grupos PASS (`keys, config, humanizer, override,
+bones, target, scope, ipc, stats`); hardening `--static-only` **clean** (fonte 51
 arquivos, core/panel 0 URLs/imports proibidos). IPC real com CS2 em partida
 (pid 17320, `signOnState=6`): `set_config` válido persistido + hot-swap
 (`fov=4.2`, `visibility_grace_ms=140`, tau 44, override 3.3°, deagle RCS on, aim
@@ -474,6 +478,28 @@ preservou `config\local.json` e `stats\last-session.json`. Release GitHub
 com os locais); como o repo é privado, o GET anônimo do `latest.json` retorna
 404 e o updater só roda ponta a ponta com o repo público. Limites: WORLD é
 placeholder do S2.2; UI testada com input sintético (sem sessão física).
+
+Correções S2.1.1 pós-revisão (30/12/2026): `latest.json` passou a ser gravado em
+UTF-8 sem BOM (conferido em Windows PowerShell 5.1: início `7B 0D 0A`, sem
+`EF BB BF`); hub prende `onz-core`/`onz-panel` em Job Object
+`KILL_ON_JOB_CLOSE` (sem órfãos se o hub cair); panic/rearm locais atualizam
+`kf`/`status_kf`; status IPC inicializado com `config` sem corrida na thread IPC;
+`finished_` drenado a cada tick; `miss_rate` = `misses_settled/settled` com cap
+de 1000 engajamentos no JSON (`engagements_truncated`/`engagements_limit`,
+totais sobre todos), leitura tolerante de stats antigos e cópia carimbada
+best-effort; rebuild pós-bone-mix revalida distância/FOV e reverte o osso em
+falha; `enum_modules_psapi` realoca em `ERROR_INSUFFICIENT_BUFFER`; clamps C++ e
+validação Rust espelhados para `aim`, `mouse` e `humanizer.base`/`weapons.*`;
+UI classifica `updater indisponível`/`falha ao consultar atualização` como
+`unreachable`. Verificação: `cmake --build --preset x64-release` ok; `ctest`
+1/1 e `onz_tests` **9 grupos PASS** (`keys, config, humanizer, override, bones,
+target, scope, ipc, stats`); `cargo test --release` **8/8**; `npm run build`
+(Tauri `--no-bundle`) ok; hardening `--static-only` **clean** (51 fontes);
+offsets `--verify` OK (19 globais + 51 campos); `onz-core --verify --soak 1`
+7/7 PASS `SMOKE OK`. O asset `latest.json` da release `v0.2.0` já publicada
+continua com BOM e o instalador publicado antecede estas correções; republicar
+depende de gerar/assinar novo pacote e de decidir o canal (repo público ou
+endpoint autenticado). Detalhes em [docs/validation.md](docs/validation.md).
 
 Contrato do gate: **disco** = tamanho + sha256 de `cs2.exe`, `client.dll`,
 `engine2.dll` e `csgo/steam.inf` contra `offsets/builds/27459479/build.json` +

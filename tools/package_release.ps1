@@ -192,7 +192,9 @@ if ($SignUpdate) {
     }
   }
   $latestPath = Join-Path $dist 'latest.json'
-  $latest | ConvertTo-Json -Depth 5 | Set-Content -Path $latestPath -Encoding utf8
+  # UTF-8 sem BOM: o updater Tauri/serde_json rejeita BOM no inicio do JSON.
+  $latestJson = ($latest | ConvertTo-Json -Depth 5) + "`n"
+  [System.IO.File]::WriteAllText($latestPath, $latestJson, (New-Object System.Text.UTF8Encoding($false)))
   Write-Host "  assinatura: $sigFile"
   Write-Host "  manifesto : $latestPath"
 } else {

@@ -20,6 +20,10 @@ use windows_sys::Win32::Foundation::{CloseHandle, GetLastError, HANDLE, INVALID_
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
 };
+use windows_sys::Win32::System::JobObjects::{
+    AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
+    JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+};
 use windows_sys::Win32::System::Threading::{CreateEventW, CreateMutexW, SetEvent};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_BACK, VK_CAPITAL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME,
@@ -206,8 +210,54 @@ struct HubRuntime {
     core: Option<Child>,
     panel: Option<Child>,
     stop_event: Option<StopEvent>,
+    // Job com KILL_ON_JOB_CLOSE: se o hub morrer/crashar sem stop_runtime,
+    // o Windows fecha o handle e encerra core/painel orfaos.
+    job: Option<JobObject>,
     last_action: String,
     last_log: String,
+}
+
+struct JobObject(usize);
+
+impl Drop for JobObject {
+    fn drop(&mut self) {
+        if self.0 != 0 {
+            unsafe {
+                CloseHandle(self.0 as HANDLE);
+            }
+        }
+    }
+}
+
+impl JobObject {
+    fn kill_on_close() -> Option<Self> {
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() || job == INVALID_HANDLE_VALUE {
+                return None;
+            }
+            let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = SetInformationJobObject(
+                job,
+                JobObjectExtendedLimitInformation,
+                &info as *const _ as *const core::ffi::c_void,
+                std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+            );
+            if ok == 0 {
+                CloseHandle(job);
+                return None;
+            }
+            Some(JobObject(job as usize))
+        }
+    }
+
+    fn assign(&self, child: &Child) {
+        use std::os::windows::io::AsRawHandle;
+        unsafe {
+            let _ = AssignProcessToJobObject(self.0 as HANDLE, child.as_raw_handle() as HANDLE);
+        }
+    }
 }
 
 impl HubRuntime {
@@ -611,16 +661,97 @@ fn validate_config(config: &serde_json::Value) -> Result<(), String> {
     check_num(aim, "aim", "max_distance_m", 0.0, 500.0)?;
     check_enum(aim, "aim", "bone", &["head", "neck", "chest"])?;
     check_enum(aim, "aim", "target", &["crosshair", "distance", "lowest_hp"])?;
+    check_num(aim, "aim", "hysteresis", 1.0, 3.0)?;
+    check_num(aim, "aim", "hysteresis_margin_deg", 0.0, 10.0)?;
+    check_num(aim, "aim", "distance_switch_ratio", 0.1, 1.0)?;
+    let hp_margin = aim
+        .get("hp_switch_margin")
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| "config inválido: aim.hp_switch_margin precisa ser inteiro".to_string())?;
+    if !(0..=100).contains(&hp_margin) {
+        return Err("config inválido: aim.hp_switch_margin fora da faixa (0..100)".into());
+    }
+
+    let mouse = section("mouse")?;
+    check_bool(mouse, "mouse", "calibrated")?;
+    check_num(mouse, "mouse", "sensitivity", 0.1, 10.0)?;
+    check_num(mouse, "mouse", "m_yaw", 0.005, 0.1)?;
+    check_num(mouse, "mouse", "m_pitch", 0.005, 0.1)?;
+    check_num(mouse, "mouse", "counts_per_degree_x", 0.0, 100000.0)?;
+    check_num(mouse, "mouse", "counts_per_degree_y", 0.0, 100000.0)?;
+    if mouse.get("calibrated").and_then(|v| v.as_bool()) == Some(true) {
+        let cx = mouse.get("counts_per_degree_x").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let cy = mouse.get("counts_per_degree_y").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        if cx <= 0.0 || cy <= 0.0 {
+            return Err("config inválido: mouse.counts_per_degree_x/y precisa ser > 0 quando calibrated=true".into());
+        }
+    }
+    if !mouse.get("calibrated_at").map(|v| v.is_string()).unwrap_or(false) {
+        return Err("config inválido: mouse.calibrated_at precisa ser texto".into());
+    }
+    let cal_build = mouse
+        .get("calibration_build")
+        .and_then(|v| v.as_i64())
+        .ok_or_else(|| "config inválido: mouse.calibration_build precisa ser inteiro".to_string())?;
+    if cal_build < 0 {
+        return Err("config inválido: mouse.calibration_build precisa ser >= 0".into());
+    }
 
     let humanizer = section("humanizer")?;
     check_bool(humanizer, "humanizer", "lock_stop_only")?;
     check_bool(humanizer, "humanizer", "override_enabled")?;
+    if humanizer.get("seed").and_then(|v| v.as_u64()).is_none() {
+        return Err("config inválido: humanizer.seed precisa ser inteiro >= 0".into());
+    }
+    check_num(humanizer, "humanizer", "lost_grace_ms", 0.0, 2000.0)?;
+    check_num(humanizer, "humanizer", "correction_gain", 0.05, 0.9)?;
     check_num(humanizer, "humanizer", "correction_tau_ms", 1.0, 200.0)?;
     check_num(humanizer, "humanizer", "duration_jitter_pct", 0.0, 50.0)?;
     check_num(humanizer, "humanizer", "arc_pct", 0.0, 50.0)?;
     check_num(humanizer, "humanizer", "override_residual_deg", 0.5, 15.0)?;
     check_num(humanizer, "humanizer", "override_window_ms", 10.0, 500.0)?;
     check_num(humanizer, "humanizer", "override_pause_ms", 50.0, 2000.0)?;
+    let check_params = |params: &serde_json::Map<String, serde_json::Value>, path: &str| -> Result<(), String> {
+        check_num(params, path, "reaction_ms", 10.0, 1000.0)?;
+        check_num(params, path, "reaction_min_ms", 0.0, 1000.0)?;
+        check_num(params, path, "reaction_max_ms", 0.0, 1000.0)?;
+        let rmin = params.get("reaction_min_ms").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let rmax = params.get("reaction_max_ms").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        if rmin > rmax {
+            return Err(format!("config inválido: {path}.reaction_min_ms maior que reaction_max_ms"));
+        }
+        check_num(params, path, "ease", 1.0, 10.0)?;
+        check_num(params, path, "jitter_deg", 0.0, 5.0)?;
+        check_num(params, path, "overshoot_pct", 0.0, 25.0)?;
+        check_num(params, path, "stop_radius_deg", 0.03, 2.0)?;
+        check_num(params, path, "miss_pct", 0.0, 100.0)?;
+        check_num(params, path, "move_time_base_ms", 0.0, 500.0)?;
+        check_num(params, path, "move_time_per_deg_ms", 0.0, 100.0)?;
+        check_num(params, path, "move_time_min_ms", 0.0, 1000.0)?;
+        check_num(params, path, "move_time_max_ms", 0.0, 2000.0)?;
+        let mmin = params.get("move_time_min_ms").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        let mmax = params.get("move_time_max_ms").and_then(|v| v.as_f64()).unwrap_or(0.0);
+        if mmin > mmax {
+            return Err(format!("config inválido: {path}.move_time_min_ms maior que move_time_max_ms"));
+        }
+        Ok(())
+    };
+    let base = humanizer
+        .get("base")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| "config inválido: humanizer.base ausente".to_string())?;
+    check_params(base, "humanizer.base")?;
+    let weapons = humanizer
+        .get("weapons")
+        .and_then(|v| v.as_object())
+        .ok_or_else(|| "config inválido: humanizer.weapons ausente".to_string())?;
+    for key in ["ak", "m4", "awp", "ssg", "pistol", "deagle"] {
+        let w = weapons
+            .get(key)
+            .and_then(|v| v.as_object())
+            .ok_or_else(|| format!("config inválido: humanizer.weapons.{key} ausente"))?;
+        check_params(w, &format!("humanizer.weapons.{key}"))?;
+    }
 
     let rcs = section("rcs")?;
     check_bool(rcs, "rcs", "enabled")?;
@@ -664,6 +795,15 @@ fn validate_config(config: &serde_json::Value) -> Result<(), String> {
 
     let keys = section("keys")?;
     validate_key_bindings(keys)?;
+
+    let stats = section("stats")?;
+    let stats_dir = stats
+        .get("dir")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "config inválido: stats.dir precisa ser texto".to_string())?;
+    if stats_dir.trim().is_empty() {
+        return Err("config inválido: stats.dir não pode ser vazio".into());
+    }
     Ok(())
 }
 
@@ -1365,6 +1505,7 @@ fn stop_runtime(rt: &mut HubRuntime) {
         let _ = child.kill();
         let _ = child.wait();
     }
+    rt.job = None;
 }
 
 struct AttachStart {
@@ -1396,6 +1537,7 @@ fn spawn_attach(rt: &mut HubRuntime) -> Result<AttachStart, ActionResult> {
         Ok(f) => f,
         Err(e) => return Err(ActionResult { ok: false, message: e, log: String::new() }),
     };
+    let job = JobObject::kill_on_close();
     let mut cmd = Command::new(&layout.core);
     cmd.args(["--run", "--stop-event", &event_name])
         .current_dir(&layout.root)
@@ -1405,11 +1547,18 @@ fn spawn_attach(rt: &mut HubRuntime) -> Result<AttachStart, ActionResult> {
         .creation_flags(CREATE_NO_WINDOW);
     let core_child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) => return Err(ActionResult { ok: false, message: format!("falha ao iniciar onz-core: {e}"), log: String::new() }),
+        Err(e) => {
+            rt.job = None;
+            return Err(ActionResult { ok: false, message: format!("falha ao iniciar onz-core: {e}"), log: String::new() });
+        }
     };
+    if let Some(j) = job.as_ref() {
+        j.assign(&core_child);
+    }
     let core_pid = core_child.id();
     rt.core = Some(core_child);
     rt.stop_event = Some(event);
+    rt.job = job;
     let mut panel_note = String::from("painel: não encontrado");
     if layout.panel.is_file() {
         match build_log_files("panel") {
@@ -1422,6 +1571,9 @@ fn spawn_attach(rt: &mut HubRuntime) -> Result<AttachStart, ActionResult> {
                     .creation_flags(CREATE_NO_WINDOW);
                 match pcmd.spawn() {
                     Ok(c) => {
+                        if let Some(j) = rt.job.as_ref() {
+                            j.assign(&c);
+                        }
                         rt.panel = Some(c);
                         panel_note = "painel: overlay ativo".into();
                     }
@@ -2171,6 +2323,26 @@ mod tests {
         cfg["keys"]["panic"] = serde_json::json!("end");
         cfg["version"] = serde_json::json!(3);
         assert!(validate_config(&cfg).unwrap_err().contains("version"));
+
+        // Regressao S2.1.1: validacao espelhada dos novos campos.
+        let mut bad: serde_json::Value = serde_json::from_str(&text).unwrap();
+        bad["aim"]["hysteresis"] = serde_json::json!(9.0);
+        assert!(validate_config(&bad).unwrap_err().contains("aim.hysteresis"));
+        let mut bad: serde_json::Value = serde_json::from_str(&text).unwrap();
+        bad["mouse"]["calibrated"] = serde_json::json!(true);
+        bad["mouse"]["counts_per_degree_x"] = serde_json::json!(0.0);
+        bad["mouse"]["counts_per_degree_y"] = serde_json::json!(0.0);
+        assert!(validate_config(&bad).unwrap_err().contains("mouse.counts_per_degree"));
+        let mut bad: serde_json::Value = serde_json::from_str(&text).unwrap();
+        bad["humanizer"]["base"]["reaction_min_ms"] = serde_json::json!(500.0);
+        bad["humanizer"]["base"]["reaction_max_ms"] = serde_json::json!(100.0);
+        assert!(validate_config(&bad).unwrap_err().contains("reaction_min_ms"));
+        let mut bad: serde_json::Value = serde_json::from_str(&text).unwrap();
+        bad["humanizer"]["weapons"]["awp"]["ease"] = serde_json::json!(0.0);
+        assert!(validate_config(&bad).unwrap_err().contains("weapons.awp.ease"));
+        let mut bad: serde_json::Value = serde_json::from_str(&text).unwrap();
+        bad["stats"]["dir"] = serde_json::json!("");
+        assert!(validate_config(&bad).unwrap_err().contains("stats.dir"));
     }
 
     #[test]

@@ -30,6 +30,7 @@
 #include <optional>
 #include <string>
 #include <thread>
+#include <iterator>
 #include <vector>
 
 namespace {
@@ -511,7 +512,12 @@ int cmd_stats(const Args& args) {
         return 1;
     }
     log_info("ONZ / CS2 — stats da ultima sessao");
-    print_stats_json(j);
+    try {
+        print_stats_json(j);
+    } catch (const std::exception& e) {
+        log_error(std::string("ERRO: sessao com formato inesperado: ") + e.what());
+        return 1;
+    }
     if (args.json) log_info(j.dump());
     return 0;
 }
@@ -654,6 +660,10 @@ int cmd_run(const Args& args, bool live) {
         bool rearm_requested = false;
     };
     IpcShared ipc_shared;
+    ipc_shared.status = {{"product", "onz-core"},
+                         {"version", kVersion},
+                         {"phase", "starting"},
+                         {"config", config_to_json(cfg)}};
     std::atomic<bool> ipc_stop{false};
     std::filesystem::path stats_dir = resolve_stats_dir(cfg_path, std::filesystem::current_path(), cfg);
     const auto cfg_write_path = resolve_write_config_path(exe_dir(), std::filesystem::current_path(), args.config_path);
@@ -718,7 +728,6 @@ int cmd_run(const Args& args, bool live) {
                 std::lock_guard<std::mutex> lk(ipc_shared.mu);
                 ipc_shared.pending_config = next;
                 ipc_shared.have_pending_config = true;
-                if (ipc_shared.status.is_object()) ipc_shared.status["config"] = applied;
             }
             return {{"ok", true},
                     {"saved", narrow(cfg_write_path.wstring())},
@@ -875,7 +884,6 @@ int cmd_run(const Args& args, bool live) {
     bool warned_focus = false;
     bool warned_disabled = false;
     int read_failures = 0;
-    int tick_failures = 0;
     bool loop_error = false;
     std::string weapon_final = "other";
     int logged_def = -1;
@@ -978,7 +986,10 @@ int cmd_run(const Args& args, bool live) {
                 }
                 if (do_panic && live) {
                     keygate.set_panic(true);
-                    status_kf.panic = true;
+                    kf.panic = true;
+                    kf.aim = false;
+                    kf.trigger = false;
+                    status_kf = kf;
                     ++report.counters.panic_events;
                     (void)human.abort(now, AbortReason::Panic);
                     lead.reset();
@@ -990,7 +1001,8 @@ int cmd_run(const Args& args, bool live) {
                 }
                 if (do_rearm && live) {
                     keygate.set_panic(false);
-                    status_kf.panic = false;
+                    kf.panic = false;
+                    status_kf = kf;
                     log_info("panic ........ desarmado pelo painel (aperte a tecla de mira/triggerbot para rearmar)");
                 }
                 if (have_next) {
@@ -1401,6 +1413,13 @@ int cmd_run(const Args& args, bool live) {
             }
 
         sleep_tick:
+            if (live) {
+                auto done = human.take_finished();
+                if (!done.empty()) {
+                    auto& dst = report.engagements;
+                    dst.insert(dst.end(), std::make_move_iterator(done.begin()), std::make_move_iterator(done.end()));
+                }
+            }
             publish_ipc_status(false);
             next_tick += period_ms;
             const double time_now = monotonic_ms();
@@ -1440,7 +1459,11 @@ int cmd_run(const Args& args, bool live) {
 
     const double wall_end = monotonic_ms();
     if (!human.idle()) (void)human.abort(wall_end, AbortReason::SessionEnd);
-    report.engagements = human.take_finished();
+    {
+        auto done = human.take_finished();
+        auto& dst = report.engagements;
+        dst.insert(dst.end(), std::make_move_iterator(done.begin()), std::make_move_iterator(done.end()));
+    }
     report.ended_at = now_iso8601();
     report.duration_s = static_cast<double>(wall_end - wall_start) / 1000.0;
     report.weapon_final = weapon_final;
@@ -1454,7 +1477,7 @@ int cmd_run(const Args& args, bool live) {
     log_info("");
     log_info(format_stats_line(report));
     log_info(fmt("sessao fim ... %.1fs ticks=%llu falhas_leitura=%d alvos=%llu sends=%llu send_fail=%llu suprimidos=%llu rcs_sends=%llu scope_cliques=%llu scope_manuais=%llu trigger_disparos=%llu panic=%llu override=%llu key_release=%llu foco=%llu visibilidade_negados=%llu quedas=%llu",
-                 report.duration_s, static_cast<unsigned long long>(report.counters.ticks), read_failures + tick_failures,
+                 report.duration_s, static_cast<unsigned long long>(report.counters.ticks), read_failures,
                  static_cast<unsigned long long>(report.counters.target_ticks),
                  static_cast<unsigned long long>(report.counters.sends),
                  static_cast<unsigned long long>(report.counters.send_failures),

@@ -200,14 +200,16 @@ json session_to_json(const SessionReport& report) {
     }
 
     std::vector<float> reactions, acquires, final_errors, paths, overshoots, move_times;
-    int settled = 0, misses = 0, aborted = 0, settled_hits = 0;
+    int settled = 0, misses = 0, misses_settled = 0, aborted = 0, settled_hits = 0;
+    constexpr size_t kMaxSerializedEngagements = 1000;
     json recs = json::array();
     for (const auto& r : report.engagements) {
-        recs.push_back(engagement_to_json(r));
+        if (recs.size() < kMaxSerializedEngagements) recs.push_back(engagement_to_json(r));
         if (r.reaction_ms > 0.0f) reactions.push_back(r.reaction_ms);
         if (r.settled) {
             ++settled;
             if (!r.miss) ++settled_hits;
+            if (r.miss) ++misses_settled;
             acquires.push_back(r.acquire_ms);
             final_errors.push_back(r.final_error_deg);
             paths.push_back(r.path_deg);
@@ -218,14 +220,20 @@ json session_to_json(const SessionReport& report) {
         if (r.aborted) ++aborted;
     }
     const int engagements = static_cast<int>(report.engagements.size());
+    const int truncated = static_cast<int>(report.engagements.size() > recs.size()
+                                               ? report.engagements.size() - recs.size()
+                                               : 0);
     json totals;
     totals["engagements"] = engagements;
     totals["settled"] = settled;
     totals["misses"] = misses;
+    totals["misses_settled"] = misses_settled;
+    totals["engagements_truncated"] = truncated;
+    totals["engagements_limit"] = kMaxSerializedEngagements;
     totals["aborted"] = aborted;
     totals["settled_rate"] = engagements > 0 ? static_cast<double>(settled) / engagements : 0.0;
     totals["on_target_rate"] = settled > 0 ? static_cast<double>(settled_hits) / settled : 0.0;
-    totals["miss_rate"] = settled > 0 ? static_cast<double>(misses) / settled : 0.0;
+    totals["miss_rate"] = settled > 0 ? static_cast<double>(misses_settled) / settled : 0.0;
     totals["reaction_ms"] = {{"mean", mean_of(reactions)}, {"min", min_of(reactions)}, {"max", max_of(reactions)}};
     totals["acquire_ms"] = {{"mean", mean_of(acquires)},
                             {"median", percentile(acquires, 0.5f)},
@@ -261,17 +269,30 @@ std::filesystem::path write_session_stats(const std::filesystem::path& dir, cons
     const json j = session_to_json(report);
     const auto last = dir / "last-session.json";
     const auto stamped = dir / ("session-" + stats_timestamp() + ".json");
-    auto write_one = [&](const std::filesystem::path& p) -> bool {
+    auto write_one = [&](const std::filesystem::path& p, std::string& werr) -> bool {
         std::ofstream out(p, std::ios::binary | std::ios::trunc);
         if (!out) {
-            err = "nao consegui escrever " + narrow(p.wstring());
+            werr = "nao consegui escrever " + narrow(p.wstring());
             return false;
         }
         out << j.dump(2) << "\n";
-        return out.good();
+        out.flush();
+        if (!out.good()) {
+            werr = "falha ao gravar " + narrow(p.wstring());
+            return false;
+        }
+        return true;
     };
-    if (!write_one(last)) return {};
-    write_one(stamped);
+    std::string last_err;
+    if (!write_one(last, last_err)) {
+        err = last_err;
+        return {};
+    }
+    std::string stamped_err;
+    if (!write_one(stamped, stamped_err)) {
+        // O arquivo carimbado e best-effort: last-session.json ja foi gravado.
+        log_warn("stats ........ aviso: copia carimbada nao gravada (" + stamped_err + ")");
+    }
     return last;
 }
 
@@ -290,38 +311,59 @@ bool load_json_file(const std::filesystem::path& path, json& out, std::string& e
     return true;
 }
 
-void print_stats_json(const json& j) {
+namespace {
+
+json object_or_empty(const json& j, const char* key) {
+    if (!j.is_object()) return json::object();
+    const auto it = j.find(key);
+    if (it == j.end() || !it->is_object()) return json::object();
+    return *it;
+}
+
+json field_or_null(const json& j, const char* key) {
+    if (!j.is_object()) return nullptr;
+    const auto it = j.find(key);
+    if (it == j.end()) return nullptr;
+    return *it;
+}
+
+}  // namespace
+
+void print_stats_json(const json& raw) {
+    const json j = raw.is_object() ? raw : json::object();
     const std::string mode = j.value("mode", std::string("?"));
     const std::string started = j.value("started_at", std::string("?"));
     const double dur = j.value("duration_s", 0.0);
     log_info(fmt("sessao ....... modo=%s build=%d pid=%llu inicio=%s duracao=%.1fs seed=%llu", mode.c_str(),
                  j.value("build", 0), static_cast<unsigned long long>(j.value("pid", 0ULL)), started.c_str(), dur,
                  static_cast<unsigned long long>(j.value("seed", 0ULL))));
-    const auto& counters = j.at("counters");
+    const json counters = object_or_empty(j, "counters");
+    const json weapon_ticks = object_or_empty(counters, "weapon_ticks");
     log_info(fmt("leitura ...... ticks=%llu com_alvo=%llu trocas_alvo=%llu weapon_ticks=%s", 
                  static_cast<unsigned long long>(counters.value("ticks", 0ULL)),
                  static_cast<unsigned long long>(counters.value("target_ticks", 0ULL)),
                  static_cast<unsigned long long>(counters.value("target_switches", 0ULL)),
-                 counters.at("weapon_ticks").dump().c_str()));
-    if (j.contains("fov") && !j["fov"].is_null()) {
-        const auto& f = j["fov"];
-        log_info(fmt("fov .......... min=%.2f medio=%.2f max=%.2f graus (limite=%.2f)", f.value("min", 0.0f),
-                     f.value("mean", 0.0f), f.value("max", 0.0f), j.value("fov_limit_deg", 0.0f)));
+                 weapon_ticks.dump().c_str()));
+    const json fov = field_or_null(j, "fov");
+    if (fov.is_object()) {
+        log_info(fmt("fov .......... min=%.2f medio=%.2f max=%.2f graus (limite=%.2f)", fov.value("min", 0.0f),
+                     fov.value("mean", 0.0f), fov.value("max", 0.0f), j.value("fov_limit_deg", 0.0f)));
     } else {
         log_info("fov .......... sem amostras de alvo");
     }
+    const json mouse = object_or_empty(j, "mouse");
     log_info(fmt("mouse ........ calibrated=%s cpd=(%.3f, %.3f) sends=%llu falhas=%llu suprimidos=%llu",
-                 j.value("mouse", json::object()).value("calibrated", false) ? "sim" : "nao",
-                 j.value("mouse", json::object()).value("counts_per_degree_x", 0.0f),
-                 j.value("mouse", json::object()).value("counts_per_degree_y", 0.0f),
+                 mouse.value("calibrated", false) ? "sim" : "nao",
+                 mouse.value("counts_per_degree_x", 0.0f),
+                 mouse.value("counts_per_degree_y", 0.0f),
                  static_cast<unsigned long long>(counters.value("sends", 0ULL)),
                  static_cast<unsigned long long>(counters.value("send_failures", 0ULL)),
                  static_cast<unsigned long long>(counters.value("inputs_suppressed", 0ULL))));
     if (j.contains("assist") && j["assist"].is_object()) {
-        const auto& as = j["assist"];
-        const auto& r = as.value("rcs", json::object());
-        const auto& s = as.value("scope", json::object());
-        const auto& tb = as.value("triggerbot", json::object());
+        const json as = j["assist"];
+        const json r = object_or_empty(as, "rcs");
+        const json s = object_or_empty(as, "scope");
+        const json tb = object_or_empty(as, "triggerbot");
         log_info(fmt("assist ....... rcs=%s k=%.2f ticks=%llu eventos=%llu sends=%llu comp=%.2fdeg",
                      r.value("enabled", false) ? "sim" : "nao", r.value("strength", 0.0f),
                      static_cast<unsigned long long>(r.value("active_ticks", 0ULL)),
@@ -365,15 +407,20 @@ void print_stats_json(const json& j) {
                      static_cast<unsigned long long>(bt.value("neck", 0ULL)),
                      static_cast<unsigned long long>(bt.value("chest", 0ULL))));
     }
-    const auto& t = j.at("totals");
+    const json t = object_or_empty(j, "totals");
     log_info(fmt("engajamentos . total=%d travados=%d abortados=%d misses=%d settled_rate=%.2f on_target=%.2f miss_rate=%.2f",
                  t.value("engagements", 0), t.value("settled", 0), t.value("aborted", 0), t.value("misses", 0),
                  t.value("settled_rate", 0.0), t.value("on_target_rate", 0.0), t.value("miss_rate", 0.0)));
-    const auto& reac = t.at("reaction_ms");
-    const auto& acq = t.at("acquire_ms");
-    const auto& err = t.at("final_error_deg");
-    const auto& path = t.at("path_deg");
-    const auto& over = t.at("overshoot_deg");
+    const int truncated = t.value("engagements_truncated", 0);
+    if (truncated > 0) {
+        log_info(fmt("engajamentos . %d registros omitidos no JSON (limite=%d); totais incluem todos", truncated,
+                     t.value("engagements_limit", 1000)));
+    }
+    const json reac = object_or_empty(t, "reaction_ms");
+    const json acq = object_or_empty(t, "acquire_ms");
+    const json err = object_or_empty(t, "final_error_deg");
+    const json path = object_or_empty(t, "path_deg");
+    const json over = object_or_empty(t, "overshoot_deg");
     log_info(fmt("reacao ....... medio=%.1f ms min=%.1f max=%.1f", reac.value("mean", 0.0f), reac.value("min", 0.0f),
                  reac.value("max", 0.0f)));
     log_info(fmt("aquisicao .... medio=%.1f ms mediana=%.1f p95=%.1f min=%.1f max=%.1f", acq.value("mean", 0.0f),
@@ -382,7 +429,8 @@ void print_stats_json(const json& j) {
                  err.value("median", 0.0f), err.value("max", 0.0f)));
     log_info(fmt("trajetoria ... medio=%.2f graus overshoot_medio=%.3f graus", path.value("mean", 0.0f),
                  over.value("mean", 0.0f)));
-    const auto& engs = j.at("engagements");
+    const json engs_raw = field_or_null(j, "engagements");
+    const json engs = engs_raw.is_array() ? engs_raw : json::array();
     int shown = 0;
     for (const auto& e : engs) {
         if (shown >= 8) {
@@ -402,13 +450,16 @@ void print_stats_json(const json& j) {
 }
 
 std::string format_stats_line(const SessionReport& r) {
-    const auto j = session_to_json(r);
-    const auto& t = j.at("totals");
+    const json j = session_to_json(r);
+    const json t = object_or_empty(j, "totals");
+    const json reac = object_or_empty(t, "reaction_ms");
+    const json acq = object_or_empty(t, "acquire_ms");
+    const json err = object_or_empty(t, "final_error_deg");
     const auto& c = r.counters;
     return fmt("resumo: engajamentos=%d travados=%d misses=%d on_target=%.0f%% reacao_media=%.0fms aquisicao_media=%.0fms erro_medio=%.2fdeg rcs_eventos=%llu scope_cliques=%llu trigger_disparos=%llu",
                t.value("engagements", 0), t.value("settled", 0), t.value("misses", 0),
-               100.0 * t.value("on_target_rate", 0.0), t.at("reaction_ms").value("mean", 0.0f),
-               t.at("acquire_ms").value("mean", 0.0f), t.at("final_error_deg").value("mean", 0.0f),
+               100.0 * t.value("on_target_rate", 0.0), reac.value("mean", 0.0f),
+               acq.value("mean", 0.0f), err.value("mean", 0.0f),
                static_cast<unsigned long long>(c.rcs_events),
                static_cast<unsigned long long>(c.scope_clicks),
                static_cast<unsigned long long>(c.trigger_fires));

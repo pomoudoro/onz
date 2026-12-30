@@ -8,6 +8,7 @@
 #include "core/input/keys.hpp"
 #include "core/ipc/ipc.hpp"
 #include "core/offsets/offsets.hpp"
+#include "core/stats/stats.hpp"
 #include "core/target/target.hpp"
 
 #include <windows.h>
@@ -234,6 +235,71 @@ void test_config(const std::filesystem::path& src) {
         check(approx(cback.humanizer.override_residual_deg, 15.0f) && approx(cback.humanizer.correction_tau_ms, 1.0f) &&
                   approx(cback.triggerbot.delay_ms, 0.0f),
               "config_from_json aplica clamps");
+
+        // Clamps de aim/mouse/humanizer base/weapons (regressao S2.1.1).
+        nlohmann::json wild = j;
+        wild["aim"]["hysteresis"] = 99.0;
+        wild["aim"]["hysteresis_margin_deg"] = -5.0;
+        wild["aim"]["distance_switch_ratio"] = 0.01;
+        wild["aim"]["hp_switch_margin"] = 999;
+        wild["mouse"]["sensitivity"] = 100.0;
+        wild["mouse"]["m_yaw"] = 0.0;
+        wild["mouse"]["m_pitch"] = 0.5;
+        wild["mouse"]["counts_per_degree_x"] = -4.0;
+        wild["mouse"]["counts_per_degree_y"] = 20.0;
+        wild["mouse"]["calibrated"] = true;
+        wild["humanizer"]["lost_grace_ms"] = 5000.0;
+        wild["humanizer"]["correction_gain"] = 2.0;
+        wild["humanizer"]["base"]["reaction_ms"] = 9999.0;
+        wild["humanizer"]["base"]["reaction_min_ms"] = 500.0;
+        wild["humanizer"]["base"]["reaction_max_ms"] = 100.0;
+        wild["humanizer"]["base"]["ease"] = 0.0;
+        wild["humanizer"]["base"]["jitter_deg"] = 99.0;
+        wild["humanizer"]["base"]["overshoot_pct"] = -1.0;
+        wild["humanizer"]["base"]["stop_radius_deg"] = 0.0;
+        wild["humanizer"]["base"]["miss_pct"] = 500.0;
+        wild["humanizer"]["base"]["move_time_base_ms"] = 9999.0;
+        wild["humanizer"]["base"]["move_time_per_deg_ms"] = 999.0;
+        wild["humanizer"]["base"]["move_time_min_ms"] = 9999.0;
+        wild["humanizer"]["base"]["move_time_max_ms"] = 1.0;
+        wild["humanizer"]["weapons"]["ak"]["ease"] = 99.0;
+        wild["humanizer"]["weapons"]["awp"]["miss_pct"] = -10.0;
+        Config wc;
+        check(config_from_json(wild, wc, jerr), "config_from_json clamps amplos: " + jerr);
+        check(approx(wc.aim.target.hysteresis, 3.0f) && approx(wc.aim.target.hysteresis_margin_deg, 0.0f) &&
+                  approx(wc.aim.target.distance_switch_ratio, 0.1f) && wc.aim.target.hp_switch_margin == 100,
+              "clamps aim target");
+        check(approx(wc.mouse.sensitivity, 10.0f) && approx(wc.mouse.m_yaw, 0.005f) &&
+                  approx(wc.mouse.m_pitch, 0.1f),
+              "clamps mouse eixos");
+        check(approx(wc.mouse.counts_per_degree_x, 0.0f) && approx(wc.mouse.counts_per_degree_y, 20.0f) &&
+                  !wc.mouse.calibrated,
+              "mouse calibrado com cpd<=0 desliga calibrated");
+        check(approx(wc.humanizer.lost_grace_ms, 2000.0f) && approx(wc.humanizer.correction_gain, 0.9f),
+              "clamps humanizer globais");
+        const auto& wb = wc.humanizer.base;
+        check(approx(wb.reaction_ms, 1000.0f) && approx(wb.reaction_min_ms, 100.0f) &&
+                  approx(wb.reaction_max_ms, 500.0f),
+              "clamps reacao base + swap min/max");
+        check(approx(wb.ease, 1.0f) && approx(wb.jitter_deg, 5.0f) && approx(wb.overshoot_pct, 0.0f),
+              "clamps ease/jitter/overshoot base");
+        check(approx(wb.stop_radius_deg, 0.03f) && approx(wb.miss_pct, 100.0f),
+              "clamps stop/miss base");
+        check(approx(wb.move_time_base_ms, 500.0f) && approx(wb.move_time_per_deg_ms, 100.0f) &&
+                  approx(wb.move_time_min_ms, 1.0f) && approx(wb.move_time_max_ms, 1000.0f),
+              "clamps move_time base + swap min/max");
+        check(approx(wc.humanizer.per_weapon[static_cast<size_t>(WeaponClass::AK)].ease, 10.0f) &&
+                  approx(wc.humanizer.per_weapon[static_cast<size_t>(WeaponClass::AWP)].miss_pct, 0.0f),
+              "clamps humanizer por arma");
+        // Calibracao valida (cpd>0) permanece calibrada.
+        nlohmann::json cal = j;
+        cal["mouse"]["counts_per_degree_x"] = 40.0;
+        cal["mouse"]["counts_per_degree_y"] = 42.0;
+        cal["mouse"]["calibrated"] = true;
+        Config cc;
+        check(config_from_json(cal, cc, jerr) && cc.mouse.calibrated &&
+                  approx(cc.mouse.counts_per_degree_x, 40.0f) && approx(cc.mouse.counts_per_degree_y, 42.0f),
+              "mouse calibrado valido permanece");
         nlohmann::json partial = nlohmann::json::object();
         partial["aim"] = {{"fov_deg", 6.0}};
         Config pback;
@@ -652,6 +718,23 @@ void test_target_selector(const std::filesystem::path& src) {
     }
     check(saw_other, "mix varia ossos entre engajamentos");
 
+    // Rebuild pos-bone-mix revalida FOV/distancia: com FOV minimo (0.5deg) e
+    // hysteresis=1, qualquer osso sorteado fora da cabeca falha a validacao e
+    // o seletor mantem o alvo/osso original sem mentir o osso pedido.
+    cfg.fov_deg = 0.5f;
+    cfg.hysteresis = 1.0f;
+    for (uint64_t s = 1; s <= 24; ++s) {
+        TargetSelector strict(s);
+        TargetView sv = strict.select(snap, entities, look, matrix, 1920, 1080, cfg, WeaponClass::AK, 1600.0);
+        check(sv.valid && sv.target.bone == kBoneHead && sv.target.requested_bone == kBoneHead &&
+                  sv.target.used_bone && approx(sv.target.aim_point.z, 64.0f, 0.5f),
+              "rebuild pos-mix invalido mantem cabeca original");
+    }
+    // Com hysteresis maior, o extended_fov aceita ossos proximos (pescoco) mas
+    // ainda rejeita o peito (2.17deg > 0.5*1.5=0.75deg) quando o alvo veio de locked.
+    cfg.fov_deg = 10.0f;
+    cfg.hysteresis = 1.35f;
+
     // Lead real por velocidade: 100 u/s * 20ms = 2 unidades.
     TargetLead lead;
     const Vec3 aim{0, 0, 0};
@@ -750,6 +833,77 @@ void test_scope_and_rcs() {
     check(!r.active && r.just_ended, "rcs encerra apos tail");
 }
 
+// ----------------------------------------------------------------- stats ---
+
+void test_stats() {
+    auto mk = [](bool settled, bool miss, bool aborted) {
+        EngagementRecord r;
+        r.entity_index = 2;
+        r.weapon_class = static_cast<int>(WeaponClass::AK);
+        r.bone = kBoneHead;
+        r.settled = settled;
+        r.miss = miss;
+        r.aborted = aborted;
+        r.reaction_ms = 180.0f;
+        r.acquire_ms = 200.0f;
+        r.final_error_deg = 0.05f;
+        r.path_deg = 1.0f;
+        r.overshoot_deg = 0.1f;
+        r.move_ms = 50.0f;
+        return r;
+    };
+    SessionReport rep;
+    rep.mode = "live";
+    rep.duration_s = 2.5;
+    rep.engagements = {mk(true, false, false), mk(true, true, false), mk(false, true, true)};
+    const nlohmann::json j = session_to_json(rep);
+    const auto& t = j.at("totals");
+    check(t.at("engagements").get<int>() == 3, "stats: engagements total");
+    check(t.at("settled").get<int>() == 2, "stats: settled total");
+    check(t.at("misses").get<int>() == 2, "stats: misses conta todos os engajamentos");
+    check(t.at("misses_settled").get<int>() == 1, "stats: misses_settled conta so travados");
+    check(std::fabs(t.at("miss_rate").get<double>() - 0.5) < 1e-9, "stats: miss_rate = misses_settled/settled");
+    check(std::fabs(t.at("on_target_rate").get<double>() - 0.5) < 1e-9, "stats: on_target_rate");
+    check(t.at("engagements_truncated").get<int>() == 0, "stats: sem truncamento");
+
+    // Cap de registros detalhados no JSON; totais contam tudo.
+    SessionReport big;
+    big.mode = "live";
+    big.engagements.assign(1005, mk(true, false, false));
+    const nlohmann::json jb = session_to_json(big);
+    check(jb.at("engagements").size() == 1000, "stats: cap de 1000 registros no JSON");
+    check(jb.at("totals").at("engagements").get<int>() == 1005, "stats: total inclui todos");
+    check(jb.at("totals").at("engagements_truncated").get<int>() == 5, "stats: engagements_truncated=5");
+    const std::string line = format_stats_line(big);
+    check(line.find("engajamentos=1005") != std::string::npos, "stats: format_stats_line usa total completo");
+
+    // JSON antigo/parcial: print_stats_json nao lanca excecao.
+    bool threw = false;
+    try {
+        print_stats_json(nlohmann::json::object());
+        print_stats_json(nlohmann::json{{"schema", 1}, {"mode", "live"}});
+        print_stats_json(nlohmann::json{{"counters", nlohmann::json::object()}, {"totals", nlohmann::json::object()}});
+        print_stats_json(nlohmann::json{{"counters", nlohmann::json{{"ticks", 5}}},
+                                        {"totals", nlohmann::json{{"engagements", 0}}},
+                                        {"engagements", nlohmann::json::array()}});
+    } catch (...) {
+        threw = true;
+    }
+    check(!threw, "stats: print_stats_json tolerante a JSON parcial/antigo");
+
+    // write_session_stats grava last-session.json valido.
+    const auto tmp = std::filesystem::temp_directory_path() / "onz-core-tests" / "stats";
+    std::error_code ec;
+    std::filesystem::remove_all(tmp, ec);
+    std::string werr;
+    const auto p = write_session_stats(tmp, rep, werr);
+    check(!p.empty() && werr.empty() && std::filesystem::is_regular_file(p),
+          "stats: write_session_stats grava last-session: " + werr);
+    nlohmann::json loaded;
+    std::string lerr;
+    check(load_json_file(p, loaded, lerr) && loaded.contains("totals"), "stats: last-session.json recarrega: " + lerr);
+}
+
 // ------------------------------------------------------------------- ipc ---
 
 void test_ipc() {
@@ -843,6 +997,7 @@ int main(int argc, char** argv) {
     run("target", [&] { test_target_selector(src); });
     run("scope", test_scope_and_rcs);
     run("ipc", test_ipc);
+    run("stats", test_stats);
     if (g_failures == 0) {
         std::cout << "ONZ core tests: PASS\n";
         return 0;
