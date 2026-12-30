@@ -685,6 +685,7 @@ on-air/stream-proof por F8. Arquitetura, abas, protocolo IPC e comandos em
 | Pacote (`package_release.ps1 -SignUpdate`) | build C++ + hub OK; stage 14 arquivos/15,87 MB; `ONZ-Setup-0.2.0.exe` 5 838 274 B (sha256 `6BD5A1AF522DB2A107A506516BBEA26F37D9C023E9AA50121F69468CB04A5B2C`); `.sig` + `dist\latest.json` com assinatura idêntica; hub do stage == release (`B9DCF5F4…`, inalterado); core/panel do stage == build (sha256 acima) |
 | Instalação silenciosa em diretório temp | exit 0; 15 arquivos; 4 presets; hub e painel == stage; `onz-core --version` 0.2.0; `--verify --soak 1` 7/7 PASS `SMOKE OK`; `--dry-run --preset casual --duration 2` 250 ticks/0 falhas/0 sends; desinstalação exit 0 removeu o diretório |
 | Sobre-instalação em `%LOCALAPPDATA%\Programs\ONZ` | exit 0; `config\local.json` (ainda v4 em disco) e `stats\last-session.json` preservados (sha256 `4E2D1E6D…` / `00C93FFA…` idênticos); binários, default e presets iguais ao stage; `onz-core --version` 0.2.0 |
+| Release GitHub v0.2.0 | publicada em `https://github.com/pomoudoro/onz/releases/tag/v0.2.0` (tag `v0.2.0` → `f8d73cd`) com `ONZ-Setup-0.2.0.exe` (5 838 274 B, digest sha256 `6bd5a1af…` = local), `ONZ-Setup-0.2.0.exe.sig` (424 B, sha256 `95aee300…`) e `latest.json` (926 B, sha256 `12c818a0…`); repo privado → GET anônimo de `/releases/latest/download/latest.json` retorna 404, então o updater ponta a ponta só funciona com o repo público (endpoint estático do Tauri não envia token) |
 
 ## Correções achadas na validação
 

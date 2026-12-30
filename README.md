@@ -469,9 +469,11 @@ stage 14 arquivos/15,87 MB, `ONZ-Setup-0.2.0.exe` 5 838 274 B (sha256
 `6BD5A1AF522DB2A107A506516BBEA26F37D9C023E9AA50121F69468CB04A5B2C`), `.sig` +
 `latest.json` com assinatura idêntica; temp install 15 arquivos, `--verify --soak
 1` 7/7 PASS `SMOKE OK`, dry-run 250 ticks/0 falhas, uninstall ok; sobre-instalação
-preservou `config\local.json` e `stats\last-session.json`. Limites: WORLD é
-placeholder do S2.2; UI testada com input sintético (sem sessão física); repo
-privado sem release pública.
+preservou `config\local.json` e `stats\last-session.json`. Release GitHub
+`v0.2.0` publicada com o instalador, `.sig` e `latest.json` (digests conferem
+com os locais); como o repo é privado, o GET anônimo do `latest.json` retorna
+404 e o updater só roda ponta a ponta com o repo público. Limites: WORLD é
+placeholder do S2.2; UI testada com input sintético (sem sessão física).
 
 Contrato do gate: **disco** = tamanho + sha256 de `cs2.exe`, `client.dll`,
 `engine2.dll` e `csgo/steam.inf` contra `offsets/builds/27459479/build.json` +

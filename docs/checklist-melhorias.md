@@ -324,8 +324,10 @@ session stats no HUD, toggle on-air/stream-proof por tecla e IPC named pipe
 - **WORLD:** a aba existe no layout com os dados reais que o core já publica
   (fase/local/alvo) e o escopo do S2.2; nenhum dado ou botão é simulado.
   Bomb timer/defuse, granadas, inventário e economia continuam no S2.2.
+- **Release GitHub:** `v0.2.0` publicada com `ONZ-Setup-0.2.0.exe`, `.sig` e
+  `latest.json` (digests conferem). O repo segue privado; o GET anônimo do
+  `latest.json` retorna 404, então o updater ponta a ponta só funciona com o
+  repo público (endpoint estático do Tauri não envia token).
 - **Limites:** validação de UI usou input sintético (Insert/clique/F8) apenas
   como smoke; a sessão ao vivo com mouse/teclado físicos (Tier S #2) segue
   pendente. `local.json` instalado continua v4 em disco (migra em memória).
-  Release pública/updater ponta a ponta continuam bloqueados pelo repo privado
-  sem release.
