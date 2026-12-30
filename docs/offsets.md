@@ -1,0 +1,97 @@
+# Offsets — pipeline da build 27459479
+
+O `onz-core` nunca chuta offset. Todo global e campo usado em runtime vem de
+`offsets/builds/27459479/offsets.json`, gerado por `tools/build_offsets.py` a
+partir dos binários em disco.
+
+## Contrato
+
+- **pattern único**: cada pattern precisa casar **exatamente 1 vez** em `.text`.
+  0 matches ou >1 matches significam **ausência** — a derivação falha inteira
+  (`DERIVACAO FALHOU`), nunca "pega o primeiro".
+- **gate de disco**: antes de derivar, o script confere tamanho + sha256 de
+  `cs2.exe`, `client.dll`, `engine2.dll` e `csgo/steam.inf` contra
+  `offsets/builds/27459479/build.json`.
+- **alvo em dados**: globais só são aceitos se o alvo RIP-relativo cair em
+  seção de dados (`.data`/`.bss`), não em código.
+- **verify**: `--verify` re-deriva tudo e compara com o `offsets.json` em
+  disco; qualquer divergência de valor, campo faltando ou `verified != true`
+  falha.
+
+```powershell
+python tools\build_offsets.py --build 27459479            # gera offsets.json
+python tools\build_offsets.py --build 27459479 --verify   # re-deriva e compara
+python tools\build_offsets.py --build 27459479 --game-dir "D:\Steam\...\game"
+```
+
+## Como os patterns foram derivados (REA)
+
+Ferramentas: `pefile` + `capstone` sobre os binários locais da build. Para cada
+global, localizamos a instrução que referencia o endereço (RIP-relativo
+`mov [rip+disp], reg` / `mov reg, [rip+disp]` / `lea reg, [rip+disp]`) e
+cortamos o pattern na instrução + contexto imediato estável. O validador é o
+endereço final: o alvo calculado precisa bater com a seção de dados e, quando
+a mudança é pequena entre builds, com o valor nominal conhecido.
+
+Campos de struct que não têm pattern estável (offsets de schema) vêm de
+`offsets/builds/27459479/schema_fields.json`, com fonte e build declarados
+(CS2OpenDev schema tracker, `build_id` 27459479), e são confirmados em runtime
+no smoke test (`--verify` do `onz-core`, S1.4). O único campo manual é
+`CSkeletonInstance.m_boneArray` (`scene_node + 0x1A0`), marcado como
+`method: schema+manual`.
+
+## Globais derivados — build 27459479 (Patch 1.42.0.2)
+
+| Global | Módulo | Offset | Método | Site único (RVA) |
+|---|---|---|---|---|
+| `dwEntityList` | client.dll | `0x2714590` | rip_rel32 | `0x15BF6F9` |
+| `dwGameEntitySystem` | client.dll | `0x2714590` | rip_rel32 | `0xA1720B` |
+| `dwLocalPlayerController` | client.dll | `0x2536300` | rip_rel32 | `0x934350` |
+| `dwLocalPlayerPawn` | client.dll | `0x255EAB8` | derived (`dwPrediction + 0xF8`) | `0xBCB0D5` |
+| `dwPrediction` | client.dll | `0x255E9C0` | rip_rel32 | `0xBF24A0` |
+| `dwCSGOInput` | client.dll | `0x2574560` | rip_rel32 | `0xEE2AA` |
+| `dwViewAngles` | client.dll | `0x2574BE8` | derived (`dwCSGOInput + 0x688`) | `0xB5A36B` |
+| `dwViewMatrix` | client.dll | `0x25643D0` | rip_rel32 | `0xC0F703` |
+| `dwGameRules` | client.dll | `0x255E3F8` | rip_rel32 (captura 1) | `0x22E4FE` |
+| `dwPlantedC4` | client.dll | `0x24C4F68` | rip_rel32 | `0x7E1E62` |
+| `dwGlobalVars` | client.dll | `0x222AAD0` | rip_rel32 | `0xB7B28C` |
+| `dwGlowManager` | client.dll | `0x255B110` | rip_rel32 | `0xBA3F50` |
+| `dwWeaponC4` | client.dll | `0x24C2C00` | rip_rel32 | `0x7F9681` |
+| `dwViewRender` | client.dll | `0x2564D98` | rip_rel32 | `0xB6CF29` |
+| `dwServerConfirmedReservation` | client.dll | `0x2575748` | rip_rel32 | `0xCE3423` |
+| `dwBuildNumber` | engine2.dll | `0x6B2D18` | rip_rel32 | `0x206244` |
+| `dwNetworkGameClient` | engine2.dll | `0x9AFB70` | rip_rel32 | `0x1CEBE0` |
+| `dwWindowWidth` | engine2.dll | `0x9B42D8` | rip_rel32 | `0x210297` |
+| `dwWindowHeight` | engine2.dll | `0x9B42DC` | rip_rel32 | `0x21029F` |
+
+Campos por pattern: `dwNetworkGameClient_signOnState = 0x230` (site `engine2.dll + 0x7D72E`).
+
+Notas:
+
+- `dwEntityList` e `dwGameEntitySystem` apontam para o mesmo endereço nesta
+  build — confirmado por dois sites independentes (`mov [rip+...], rcx; jmp`
+  no init do entity system e `mov rbx, [rip+...]; mov [rip+...], rbx` no
+  walker de chunks).
+- `dwLocalPlayerPawn` e `dwViewAngles` usam a captura de displacement de um
+  site único (o código acessa o global como `[reg + disp]`); o valor final é
+  `base + disp`.
+- Os patterns vivem em `PATTERN_GLOBALS` / `PATTERN_FIELDS` dentro de
+  `tools/build_offsets.py`.
+
+## Cross-check nominal vs catálogo (build 26879581)
+
+`offsets/catalog_reference_26879581.json` guarda só valores nominais do
+catálogo interno (sem patterns) para conferência. Resultado nesta build:
+20 entradas iguais (14 globais + 6 campos), 5 globais mudaram de posição,
+0 ausentes.
+
+| Global | 26879581 | 27459479 | Δ |
+|---|---|---|---|
+| `dwEntityList` / `dwGameEntitySystem` | `0x27145B0` | `0x2714590` | -32 |
+| `dwBuildNumber` | `0x6B2D1C` | `0x6B2D18` | -4 |
+| `dwWindowWidth` | `0x9B42D0` | `0x9B42D8` | +8 |
+| `dwWindowHeight` | `0x9B42D4` | `0x9B42DC` | +8 |
+
+Quando o jogo atualizar de novo: `build.json` falha no gate de disco → rode o
+REA de novo para os sites que sumirem, atualize patterns/build e rode
+`build_offsets.py` + `--verify`.

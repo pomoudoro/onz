@@ -1,0 +1,37 @@
+{
+  "note": "Valores nominais do catalogo stacks-infra (build 26879581, 04/12/2026) — usados SO para cross-check nominal; nao ha patterns aqui. Fonte: pomoudoro/stacks-infra-redteam:others/offsets/cs2/offsets.json",
+  "build": 26879581,
+  "globals": {
+    "client.dll": {
+      "dwCSGOInput": 39273824,
+      "dwEntityList": 40977840,
+      "dwGameEntitySystem": 40977840,
+      "dwGameRules": 39183352,
+      "dwGlobalVars": 35826384,
+      "dwGlowManager": 39170320,
+      "dwLocalPlayerController": 39019264,
+      "dwLocalPlayerPawn": 39185080,
+      "dwPlantedC4": 38555496,
+      "dwPrediction": 39184832,
+      "dwServerConfirmedReservation": 39278408,
+      "dwViewAngles": 39275496,
+      "dwViewMatrix": 39207888,
+      "dwViewRender": 39210392,
+      "dwWeaponC4": 38546432
+    },
+    "engine2.dll": {
+      "dwBuildNumber": 7023900,
+      "dwNetworkGameClient": 10156912,
+      "dwWindowHeight": 10175188,
+      "dwWindowWidth": 10175184
+    }
+  },
+  "fields": {
+    "C_BaseEntity.m_iHealth": 844,
+    "C_BaseEntity.m_iTeamNum": 999,
+    "C_BaseEntity.m_lifeState": 852,
+    "C_BaseEntity.m_pGameSceneNode": 816,
+    "C_CSPlayerPawn.m_entitySpottedState": 7864,
+    "C_CSPlayerPawn.m_iIDEntIndex": 14092
+  }
+}

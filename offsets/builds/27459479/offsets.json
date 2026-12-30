@@ -1,0 +1,713 @@
+{
+  "schema": 1,
+  "build": 27459479,
+  "generated_by": "tools/build_offsets.py",
+  "module_hashes": {
+    "client.dll": {
+      "sha256": "edbc26e5cc465fd161cd5cd6f83c2ad2e6b549adc82b198431d2df671108c1df",
+      "size": 39175832
+    },
+    "engine2.dll": {
+      "sha256": "59de55b55ab138f7a24e0338fda0747626ac74ed43dd9c06ebc5893ae782bac2",
+      "size": 7457944
+    }
+  },
+  "globals": {
+    "dwEntityList": {
+      "module": "client.dll",
+      "offset": 40977808,
+      "rva": "0x2714590",
+      "method": "rip_rel32",
+      "pattern": "48 89 0D {rel32} E9 {rel32} CC",
+      "pattern_use": 0,
+      "match_rva": "0x15BF6F9",
+      "xref": "mov [rip+dwEntityList], rcx; jmp rel32; int3 (init do CGameEntitySystem)",
+      "verified": true
+    },
+    "dwGameEntitySystem": {
+      "module": "client.dll",
+      "offset": 40977808,
+      "rva": "0x2714590",
+      "method": "rip_rel32",
+      "pattern": "48 8B 1D {rel32} 48 89 1D ?? ?? ?? ?? 4C 63 B3",
+      "pattern_use": 0,
+      "match_rva": "0xA1720B",
+      "xref": "mov rbx, [rip+dwGameEntitySystem]; mov [rip+?], rbx; movsxd r14, [rbx+0xc18]",
+      "verified": true
+    },
+    "dwLocalPlayerController": {
+      "module": "client.dll",
+      "offset": 39019264,
+      "rva": "0x2536300",
+      "method": "rip_rel32",
+      "pattern": "48 8B 05 {rel32} 41 89 BE",
+      "pattern_use": 0,
+      "match_rva": "0x934350",
+      "xref": "mov rax, [rip+dwLocalPlayerController]; mov [r14+0x6cc], edi; test rax, rax",
+      "verified": true
+    },
+    "dwPrediction": {
+      "module": "client.dll",
+      "offset": 39184832,
+      "rva": "0x255E9C0",
+      "method": "rip_rel32",
+      "pattern": "48 8D 05 {rel32} C3 CC CC CC CC CC CC CC CC 40 53 56 41 54",
+      "pattern_use": 0,
+      "match_rva": "0xBF24A0",
+      "xref": "lea rax, [rip+dwPrediction]; ret (getter de dwPrediction)",
+      "verified": true
+    },
+    "dwCSGOInput": {
+      "module": "client.dll",
+      "offset": 39273824,
+      "rva": "0x2574560",
+      "method": "rip_rel32",
+      "pattern": "48 89 05 {rel32} 0F 57 C0 0F 11 05 {rel32}",
+      "pattern_use": 0,
+      "match_rva": "0xEE2AA",
+      "xref": "mov [rip+dwCSGOInput], rax; xorps xmm0, xmm0; movups [rip+?], xmm0",
+      "verified": true
+    },
+    "dwViewMatrix": {
+      "module": "client.dll",
+      "offset": 39207888,
+      "rva": "0x25643D0",
+      "method": "rip_rel32",
+      "pattern": "48 8D 0D {rel32} 48 C1 E0 06",
+      "pattern_use": 0,
+      "match_rva": "0xC0F703",
+      "xref": "lea rcx, [rip+dwViewMatrix]; shl rax, 6; add rax, rcx; ret",
+      "verified": true
+    },
+    "dwGameRules": {
+      "module": "client.dll",
+      "offset": 39183352,
+      "rva": "0x255E3F8",
+      "method": "rip_rel32",
+      "pattern": "F6 C1 01 0F 85 {rel32} 4C 8B 05 {rel32} 4D 85",
+      "pattern_use": 1,
+      "match_rva": "0x22E4FE",
+      "xref": "test cl,1; jne; mov r8, [rip+dwGameRules]; test r8, r8",
+      "verified": true
+    },
+    "dwPlantedC4": {
+      "module": "client.dll",
+      "offset": 38555496,
+      "rva": "0x24C4F68",
+      "method": "rip_rel32",
+      "pattern": "48 8B 05 {rel32} 45 32 C0 48 85 C0 74 ?? 44 38 80",
+      "pattern_use": 0,
+      "match_rva": "0x7E1E62",
+      "xref": "mov rax, [rip+dwPlantedC4]; xor r8b, r8b; test rax, rax; je; cmp [rax+?], r8b",
+      "verified": true
+    },
+    "dwGlobalVars": {
+      "module": "client.dll",
+      "offset": 35826384,
+      "rva": "0x222AAD0",
+      "method": "rip_rel32",
+      "pattern": "48 89 15 {rel32} 48 89 42",
+      "pattern_use": 0,
+      "match_rva": "0xB7B28C",
+      "xref": "mov [rip+dwGlobalVars], rdx; mov [rdx+0x28], rax",
+      "verified": true
+    },
+    "dwGlowManager": {
+      "module": "client.dll",
+      "offset": 39170320,
+      "rva": "0x255B110",
+      "method": "rip_rel32",
+      "pattern": "48 8B 05 {rel32} C3 CC CC CC CC CC CC CC CC 8B 41",
+      "pattern_use": 0,
+      "match_rva": "0xBA3F50",
+      "xref": "mov rax, [rip+dwGlowManager]; ret (getter)",
+      "verified": true
+    },
+    "dwWeaponC4": {
+      "module": "client.dll",
+      "offset": 38546432,
+      "rva": "0x24C2C00",
+      "method": "rip_rel32",
+      "pattern": "48 8B 15 {rel32} 48 8B 5C 24 ?? FF C0 89 05 {rel32} 48 8B C6 48 89 34 EA 80 BE",
+      "pattern_use": 0,
+      "match_rva": "0x7F9681",
+      "xref": "mov rdx, [rip+dwWeaponC4]; ...; inc eax; mov [rip+?], eax",
+      "verified": true
+    },
+    "dwViewRender": {
+      "module": "client.dll",
+      "offset": 39210392,
+      "rva": "0x2564D98",
+      "method": "rip_rel32",
+      "pattern": "48 89 05 {rel32} 48 8B C8 48 85 C0",
+      "pattern_use": 0,
+      "match_rva": "0xB6CF29",
+      "xref": "mov [rip+dwViewRender], rax; mov rcx, rax; test rax, rax",
+      "verified": true
+    },
+    "dwServerConfirmedReservation": {
+      "module": "client.dll",
+      "offset": 39278408,
+      "rva": "0x2575748",
+      "method": "rip_rel32",
+      "pattern": "48 89 05 {rel32} E8 {rel32} 48 85 DB",
+      "pattern_use": 0,
+      "match_rva": "0xCE3423",
+      "xref": "mov [rip+dwServerConfirmedReservation], rax; call rel32; test rbx, rbx",
+      "verified": true
+    },
+    "dwBuildNumber": {
+      "module": "engine2.dll",
+      "offset": 7023896,
+      "rva": "0x6B2D18",
+      "method": "rip_rel32",
+      "pattern": "89 05 {rel32} 48 8D 0D {rel32} FF 15 {rel32} 48 8B 0D",
+      "pattern_use": 0,
+      "match_rva": "0x206244",
+      "xref": "mov [rip+dwBuildNumber], eax; lea rcx, [rip+?]; call [rip+?]; mov rcx, [rip+?]",
+      "verified": true
+    },
+    "dwNetworkGameClient": {
+      "module": "engine2.dll",
+      "offset": 10156912,
+      "rva": "0x9AFB70",
+      "method": "rip_rel32",
+      "pattern": "48 89 3D {rel32} FF 87",
+      "pattern_use": 0,
+      "match_rva": "0x1CEBE0",
+      "xref": "mov [rip+dwNetworkGameClient], rdi; inc dword [rdi+0x238]",
+      "verified": true
+    },
+    "dwWindowWidth": {
+      "module": "engine2.dll",
+      "offset": 10175192,
+      "rva": "0x9B42D8",
+      "method": "rip_rel32",
+      "pattern": "8B 05 {rel32} 89 07",
+      "pattern_use": 0,
+      "match_rva": "0x210297",
+      "xref": "mov eax, [rip+dwWindowWidth]; mov [rdi], eax",
+      "verified": true
+    },
+    "dwWindowHeight": {
+      "module": "engine2.dll",
+      "offset": 10175196,
+      "rva": "0x9B42DC",
+      "method": "rip_rel32",
+      "pattern": "8B 05 {rel32} 89 03",
+      "pattern_use": 0,
+      "match_rva": "0x21029F",
+      "xref": "mov eax, [rip+dwWindowHeight]; mov [rbx], eax",
+      "verified": true
+    },
+    "dwLocalPlayerPawn": {
+      "module": "client.dll",
+      "offset": 39185080,
+      "rva": "0x255EAB8",
+      "method": "derived",
+      "derive_from": "dwPrediction",
+      "delta": 248,
+      "pattern": "4C 39 B6 {u32} 74 ?? 44 88 BE",
+      "pattern_use": 0,
+      "match_rva": "0xBCB0D5",
+      "xref": "cmp [rsi+0xF8], r14 (site unico; dwLocalPlayerPawn = dwPrediction + 0xF8)",
+      "verified": true
+    },
+    "dwViewAngles": {
+      "module": "client.dll",
+      "offset": 39275496,
+      "rva": "0x2574BE8",
+      "method": "derived",
+      "derive_from": "dwCSGOInput",
+      "delta": 1672,
+      "pattern": "F2 42 0F 10 84 28 {u32}",
+      "pattern_use": 0,
+      "match_rva": "0xB5A36B",
+      "xref": "movsd xmm0, [rax+r13+0x688] (site unico; dwViewAngles = dwCSGOInput + 0x688)",
+      "verified": true
+    }
+  },
+  "fields": {
+    "dwNetworkGameClient_signOnState": {
+      "module": "engine2.dll",
+      "offset": 560,
+      "rva": "0x230",
+      "method": "pattern_disp",
+      "pattern": "44 8B 81 {u32} 48 8D 0D",
+      "pattern_use": 0,
+      "match_rva": "0x7D72E",
+      "xref": "mov r8d, [rcx+0x230]; lea rcx, [rip+?] (getter de signOnState)",
+      "verified": true
+    },
+    "C_BaseEntity.m_pGameSceneNode": {
+      "module": "client.dll",
+      "offset": 816,
+      "rva": "0x330",
+      "size": 8,
+      "type": "CGameSceneNode*",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_BaseEntity.m_iMaxHealth": {
+      "module": "client.dll",
+      "offset": 840,
+      "rva": "0x348",
+      "size": 4,
+      "type": "int32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_BaseEntity.m_iHealth": {
+      "module": "client.dll",
+      "offset": 844,
+      "rva": "0x34C",
+      "size": 4,
+      "type": "int32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_BaseEntity.m_lifeState": {
+      "module": "client.dll",
+      "offset": 852,
+      "rva": "0x354",
+      "size": 1,
+      "type": "uint8",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_BaseEntity.m_iTeamNum": {
+      "module": "client.dll",
+      "offset": 999,
+      "rva": "0x3E7",
+      "size": 1,
+      "type": "uint8",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_BaseEntity.m_hOwnerEntity": {
+      "module": "client.dll",
+      "offset": 1312,
+      "rva": "0x520",
+      "size": 4,
+      "type": "uint32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "CGameSceneNode.m_vecAbsOrigin": {
+      "module": "client.dll",
+      "offset": 200,
+      "rva": "0xC8",
+      "size": 12,
+      "type": "VectorWS",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "CGameSceneNode.m_bDormant": {
+      "module": "client.dll",
+      "offset": 231,
+      "rva": "0xE7",
+      "size": 1,
+      "type": "bool",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "CSkeletonInstance.m_modelState": {
+      "module": "client.dll",
+      "offset": 288,
+      "rva": "0x120",
+      "size": 656,
+      "type": "CModelState",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "CModelState.m_hModel": {
+      "module": "client.dll",
+      "offset": 160,
+      "rva": "0xA0",
+      "size": 8,
+      "type": "CStrongHandle<InfoForResourceTypeCModel>",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "EntitySpottedState_t.m_bSpotted": {
+      "module": "client.dll",
+      "offset": 8,
+      "rva": "0x8",
+      "size": 1,
+      "type": "bool",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "EntitySpottedState_t.m_bSpottedByMask": {
+      "module": "client.dll",
+      "offset": 12,
+      "rva": "0xC",
+      "size": 8,
+      "type": "uint32[2]",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_CSPlayerPawn.m_entitySpottedState": {
+      "module": "client.dll",
+      "offset": 7864,
+      "rva": "0x1EB8",
+      "size": 24,
+      "type": "EntitySpottedState_t",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_CSPlayerPawn.m_bIsScoped": {
+      "module": "client.dll",
+      "offset": 7888,
+      "rva": "0x1ED0",
+      "size": 1,
+      "type": "bool",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_CSPlayerPawn.m_iShotsFired": {
+      "module": "client.dll",
+      "offset": 7912,
+      "rva": "0x1EE8",
+      "size": 4,
+      "type": "int32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_CSPlayerPawn.m_flVelocityModifier": {
+      "module": "client.dll",
+      "offset": 7920,
+      "rva": "0x1EF0",
+      "size": 4,
+      "type": "float32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_CSPlayerPawn.m_ArmorValue": {
+      "module": "client.dll",
+      "offset": 7936,
+      "rva": "0x1F00",
+      "size": 4,
+      "type": "int32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_CSPlayerPawn.m_angEyeAngles": {
+      "module": "client.dll",
+      "offset": 13872,
+      "rva": "0x3630",
+      "size": 12,
+      "type": "QAngle",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_CSPlayerPawn.m_iIDEntIndex": {
+      "module": "client.dll",
+      "offset": 14092,
+      "rva": "0x370C",
+      "size": 4,
+      "type": "int32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "CBasePlayerController.m_nTickBase": {
+      "module": "client.dll",
+      "offset": 1208,
+      "rva": "0x4B8",
+      "size": 4,
+      "type": "uint32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "CBasePlayerController.m_hPawn": {
+      "module": "client.dll",
+      "offset": 1248,
+      "rva": "0x4E0",
+      "size": 4,
+      "type": "uint32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "CBasePlayerController.m_iszPlayerName": {
+      "module": "client.dll",
+      "offset": 1308,
+      "rva": "0x51C",
+      "size": 128,
+      "type": "char[128]",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "CBasePlayerController.m_steamID": {
+      "module": "client.dll",
+      "offset": 1808,
+      "rva": "0x710",
+      "size": 8,
+      "type": "uint64",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "CCSPlayerController.m_iPing": {
+      "module": "client.dll",
+      "offset": 2056,
+      "rva": "0x808",
+      "size": 4,
+      "type": "uint32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "CCSPlayerController.m_iPendingTeamNum": {
+      "module": "client.dll",
+      "offset": 2080,
+      "rva": "0x820",
+      "size": 1,
+      "type": "uint8",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "CCSPlayerController.m_hPlayerPawn": {
+      "module": "client.dll",
+      "offset": 2284,
+      "rva": "0x8EC",
+      "size": 4,
+      "type": "uint32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "CCSPlayerController.m_bPawnIsAlive": {
+      "module": "client.dll",
+      "offset": 2300,
+      "rva": "0x8FC",
+      "size": 1,
+      "type": "bool",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_PlantedC4.m_bBombTicking": {
+      "module": "client.dll",
+      "offset": 4744,
+      "rva": "0x1288",
+      "size": 1,
+      "type": "bool",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_PlantedC4.m_nBombSite": {
+      "module": "client.dll",
+      "offset": 4748,
+      "rva": "0x128C",
+      "size": 4,
+      "type": "int32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_PlantedC4.m_flC4Blow": {
+      "module": "client.dll",
+      "offset": 4792,
+      "rva": "0x12B8",
+      "size": 4,
+      "type": "float32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_PlantedC4.m_flTimerLength": {
+      "module": "client.dll",
+      "offset": 4800,
+      "rva": "0x12C0",
+      "size": 4,
+      "type": "float32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_PlantedC4.m_bBeingDefused": {
+      "module": "client.dll",
+      "offset": 4804,
+      "rva": "0x12C4",
+      "size": 1,
+      "type": "bool",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_PlantedC4.m_flDefuseLength": {
+      "module": "client.dll",
+      "offset": 4820,
+      "rva": "0x12D4",
+      "size": 4,
+      "type": "float32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_PlantedC4.m_flDefuseCountDown": {
+      "module": "client.dll",
+      "offset": 4824,
+      "rva": "0x12D8",
+      "size": 4,
+      "type": "float32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_PlantedC4.m_bBombDefused": {
+      "module": "client.dll",
+      "offset": 4828,
+      "rva": "0x12DC",
+      "size": 1,
+      "type": "bool",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "C_PlantedC4.m_hBombDefuser": {
+      "module": "client.dll",
+      "offset": 4832,
+      "rva": "0x12E0",
+      "size": 4,
+      "type": "uint32",
+      "method": "schema",
+      "schema_source": "CS2OpenDev schema tracker (cs2_schema.json)",
+      "schema_build": 27459479,
+      "verified": true
+    },
+    "CSkeletonInstance.m_boneArray": {
+      "module": "client.dll",
+      "offset": 416,
+      "rva": "0x1A0",
+      "size": 8,
+      "type": "CTransform*",
+      "method": "schema+manual",
+      "note": "scene_node + CSkeletonInstance.m_modelState(0x120) + 0x80 = scene_node + 0x1A0; ponteiro nao networked (fora do schema). Bone = Vector(12) + float scale + Quaternion(16) = 32 bytes; posicao no byte 0. Confirmado no smoke S1.",
+      "verified": true
+    }
+  },
+  "nominal_check": {
+    "catalog": "catalog_reference_26879581.json",
+    "catalog_build": 26879581,
+    "same": [
+      "dwCSGOInput",
+      "dwGameRules",
+      "dwGlobalVars",
+      "dwGlowManager",
+      "dwLocalPlayerController",
+      "dwLocalPlayerPawn",
+      "dwPlantedC4",
+      "dwPrediction",
+      "dwServerConfirmedReservation",
+      "dwViewAngles",
+      "dwViewMatrix",
+      "dwViewRender",
+      "dwWeaponC4",
+      "dwNetworkGameClient",
+      "C_BaseEntity.m_iHealth",
+      "C_BaseEntity.m_iTeamNum",
+      "C_BaseEntity.m_lifeState",
+      "C_BaseEntity.m_pGameSceneNode",
+      "C_CSPlayerPawn.m_entitySpottedState",
+      "C_CSPlayerPawn.m_iIDEntIndex"
+    ],
+    "changed": [
+      {
+        "name": "dwEntityList",
+        "module": "client.dll",
+        "old": "0x27145B0",
+        "new": "0x2714590",
+        "delta": -32
+      },
+      {
+        "name": "dwGameEntitySystem",
+        "module": "client.dll",
+        "old": "0x27145B0",
+        "new": "0x2714590",
+        "delta": -32
+      },
+      {
+        "name": "dwBuildNumber",
+        "module": "engine2.dll",
+        "old": "0x6B2D1C",
+        "new": "0x6B2D18",
+        "delta": -4
+      },
+      {
+        "name": "dwWindowHeight",
+        "module": "engine2.dll",
+        "old": "0x9B42D4",
+        "new": "0x9B42DC",
+        "delta": 8
+      },
+      {
+        "name": "dwWindowWidth",
+        "module": "engine2.dll",
+        "old": "0x9B42D0",
+        "new": "0x9B42D8",
+        "delta": 8
+      }
+    ],
+    "absent": []
+  }
+}

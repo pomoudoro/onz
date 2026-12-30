@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "build": 27459479,
+  "note": "Campos de schema usados pelo onz-core. Fonte: schema da build 27459479 (CS2OpenDev) + entradas manuais marcadas. Valores de campo nao sao derivaveis por pattern em disco; o smoke test em runtime (S1.4) confirma a cadeia.",
+  "source": {
+    "name": "CS2OpenDev schema tracker (cs2_schema.json)",
+    "url": "https://cs2opendev.github.io/CS2OpenDev-Docs/generated/downstream-codegen-schemas/cs2_schema.json",
+    "build_id": 27459479,
+    "version_date": "2026-12-17",
+    "revision": "hl2sdk-cs2/5f891c9026230cce0fc0a3fc4b5fef1c467a1385/v1/3d1200e346019c59"
+  },
+  "manual": [
+    {
+      "name": "CSkeletonInstance.m_boneArray",
+      "module": "client.dll",
+      "offset": 416,
+      "size": 8,
+      "type": "CTransform*",
+      "method": "schema+manual",
+      "note": "scene_node + CSkeletonInstance.m_modelState(0x120) + 0x80 = scene_node + 0x1A0; ponteiro nao networked (fora do schema). Bone = Vector(12) + float scale + Quaternion(16) = 32 bytes; posicao no byte 0. Confirmado no smoke S1."
+    }
+  ],
+  "fields": [
+    {"class": "C_BaseEntity", "name": "m_pGameSceneNode", "module": "client.dll", "offset": 816, "size": 8, "type": "CGameSceneNode*"},
+    {"class": "C_BaseEntity", "name": "m_iMaxHealth", "module": "client.dll", "offset": 840, "size": 4, "type": "int32"},
+    {"class": "C_BaseEntity", "name": "m_iHealth", "module": "client.dll", "offset": 844, "size": 4, "type": "int32"},
+    {"class": "C_BaseEntity", "name": "m_lifeState", "module": "client.dll", "offset": 852, "size": 1, "type": "uint8"},
+    {"class": "C_BaseEntity", "name": "m_iTeamNum", "module": "client.dll", "offset": 999, "size": 1, "type": "uint8"},
+    {"class": "C_BaseEntity", "name": "m_hOwnerEntity", "module": "client.dll", "offset": 1312, "size": 4, "type": "uint32"},
+    {"class": "CGameSceneNode", "name": "m_vecAbsOrigin", "module": "client.dll", "offset": 200, "size": 12, "type": "VectorWS"},
+    {"class": "CGameSceneNode", "name": "m_bDormant", "module": "client.dll", "offset": 231, "size": 1, "type": "bool"},
+    {"class": "CSkeletonInstance", "name": "m_modelState", "module": "client.dll", "offset": 288, "size": 656, "type": "CModelState"},
+    {"class": "CModelState", "name": "m_hModel", "module": "client.dll", "offset": 160, "size": 8, "type": "CStrongHandle<InfoForResourceTypeCModel>"},
+    {"class": "EntitySpottedState_t", "name": "m_bSpotted", "module": "client.dll", "offset": 8, "size": 1, "type": "bool"},
+    {"class": "EntitySpottedState_t", "name": "m_bSpottedByMask", "module": "client.dll", "offset": 12, "size": 8, "type": "uint32[2]"},
+    {"class": "C_CSPlayerPawn", "name": "m_entitySpottedState", "module": "client.dll", "offset": 7864, "size": 24, "type": "EntitySpottedState_t"},
+    {"class": "C_CSPlayerPawn", "name": "m_bIsScoped", "module": "client.dll", "offset": 7888, "size": 1, "type": "bool"},
+    {"class": "C_CSPlayerPawn", "name": "m_iShotsFired", "module": "client.dll", "offset": 7912, "size": 4, "type": "int32"},
+    {"class": "C_CSPlayerPawn", "name": "m_flVelocityModifier", "module": "client.dll", "offset": 7920, "size": 4, "type": "float32"},
+    {"class": "C_CSPlayerPawn", "name": "m_ArmorValue", "module": "client.dll", "offset": 7936, "size": 4, "type": "int32"},
+    {"class": "C_CSPlayerPawn", "name": "m_angEyeAngles", "module": "client.dll", "offset": 13872, "size": 12, "type": "QAngle"},
+    {"class": "C_CSPlayerPawn", "name": "m_iIDEntIndex", "module": "client.dll", "offset": 14092, "size": 4, "type": "int32"},
+    {"class": "CBasePlayerController", "name": "m_nTickBase", "module": "client.dll", "offset": 1208, "size": 4, "type": "uint32"},
+    {"class": "CBasePlayerController", "name": "m_hPawn", "module": "client.dll", "offset": 1248, "size": 4, "type": "uint32"},
+    {"class": "CBasePlayerController", "name": "m_iszPlayerName", "module": "client.dll", "offset": 1308, "size": 128, "type": "char[128]"},
+    {"class": "CBasePlayerController", "name": "m_steamID", "module": "client.dll", "offset": 1808, "size": 8, "type": "uint64"},
+    {"class": "CCSPlayerController", "name": "m_iPing", "module": "client.dll", "offset": 2056, "size": 4, "type": "uint32"},
+    {"class": "CCSPlayerController", "name": "m_iPendingTeamNum", "module": "client.dll", "offset": 2080, "size": 1, "type": "uint8"},
+    {"class": "CCSPlayerController", "name": "m_hPlayerPawn", "module": "client.dll", "offset": 2284, "size": 4, "type": "uint32"},
+    {"class": "CCSPlayerController", "name": "m_bPawnIsAlive", "module": "client.dll", "offset": 2300, "size": 1, "type": "bool"},
+    {"class": "C_PlantedC4", "name": "m_bBombTicking", "module": "client.dll", "offset": 4744, "size": 1, "type": "bool"},
+    {"class": "C_PlantedC4", "name": "m_nBombSite", "module": "client.dll", "offset": 4748, "size": 4, "type": "int32"},
+    {"class": "C_PlantedC4", "name": "m_flC4Blow", "module": "client.dll", "offset": 4792, "size": 4, "type": "float32"},
+    {"class": "C_PlantedC4", "name": "m_flTimerLength", "module": "client.dll", "offset": 4800, "size": 4, "type": "float32"},
+    {"class": "C_PlantedC4", "name": "m_bBeingDefused", "module": "client.dll", "offset": 4804, "size": 1, "type": "bool"},
+    {"class": "C_PlantedC4", "name": "m_flDefuseLength", "module": "client.dll", "offset": 4820, "size": 4, "type": "float32"},
+    {"class": "C_PlantedC4", "name": "m_flDefuseCountDown", "module": "client.dll", "offset": 4824, "size": 4, "type": "float32"},
+    {"class": "C_PlantedC4", "name": "m_bBombDefused", "module": "client.dll", "offset": 4828, "size": 1, "type": "bool"},
+    {"class": "C_PlantedC4", "name": "m_hBombDefuser", "module": "client.dll", "offset": 4832, "size": 4, "type": "uint32"}
+  ]
+}
