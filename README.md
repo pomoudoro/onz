@@ -18,7 +18,7 @@
 |---|---|
 | **S0** — destravar (toolchain, repo, `build.json`) | ✅ concluído |
 | **S1** — v0.1 só mira (`onz-core`) | ✅ concluído — S1.1–S1.10: gate 2 pontas + smoke 7/7, offsets 19 globais/39 campos, alvo/FOV/histerese, ossos, mira `SendInput` calibrada, humanizer v1, config/stats e 3 sessões offline (71.4% hits, 10 kills HS, reação 186 ms, aquisição 351 ms, erro 0.38°) |
-| **S2** — v0.2 cara de produto (`onz-panel`, `onz-hub`, RCS/spray, triggerbot, perfis finos por arma, AWP scope/noscope, ESP/skeleton) | 🔄 em andamento — S2.1 `onz-panel` ESP/skeleton validado; S2.2 mira precisa (humanizer v2 + lead + config v2); S2.3 perfis por arma (AK/M4/AWP/SSG/pistol/Deagle) + RCS + scope auto + triggerbot validados offline (config v3) + `onz-hub` Tauri 2 (onboarding, tray, updater assinado, feed de offsets Ed25519) + instalador Inno Setup `ONZ-Setup-0.2.0.exe` validado; refinamentos v0.2/config v4 (keybinds/panic, override humano, visibilidade, mix de ossos, lead por velocidade real, presets casual/pro/streamer/rage, testes C++ e hub 8/8) e refinamentos v5 (suavidade da mira: QPC, perfil em sino, envelope dos desvios, tremor senoidal, feedforward, override por janela acumulada 2,5°/80 ms, config v5 com migração v4→v5, hub v5, presets v5, pacote `ONZ-Setup-0.2.0.exe` reassinado) concluídos — ver [docs/checklist-melhorias.md](docs/checklist-melhorias.md); S2.4 do plano (hardening/auditoria estilo-VAC) pendente |
+| **S2** — v0.2 cara de produto (`onz-panel`, `onz-hub`, RCS/spray, triggerbot, perfis finos por arma, AWP scope/noscope, ESP/skeleton) | 🔄 em andamento — S2.1 `onz-panel` ESP/skeleton validado; S2.2 mira precisa (humanizer v2 + lead + config v2); S2.3 perfis por arma (AK/M4/AWP/SSG/pistol/Deagle) + RCS + scope auto + triggerbot validados offline (config v3) + `onz-hub` Tauri 2 (onboarding, tray, updater assinado, feed de offsets Ed25519) + instalador Inno Setup `ONZ-Setup-0.2.0.exe` validado; refinamentos v0.2/config v4 (keybinds/panic, override humano, visibilidade, mix de ossos, lead por velocidade real, presets casual/pro/streamer/rage, testes C++ e hub 8/8) e refinamentos v5 (suavidade da mira: QPC, perfil em sino, envelope dos desvios, tremor senoidal, feedforward, override por janela acumulada 2,5°/80 ms, config v5 com migração v4→v5, hub v5, presets v5, pacote `ONZ-Setup-0.2.0.exe` reassinado) e S2.4 hardening/auditoria estilo-VAC (scanner próprio read-only `tools/hardening_audit.py`, strings neutras, zero telemetria — [docs/hardening.md](docs/hardening.md)) concluídos — ver [docs/checklist-melhorias.md](docs/checklist-melhorias.md); falta a validação ao vivo com input físico |
 | **S3** — v1.0 público + research (raycast/visibilidade, ...) | ⏳ |
 
 ## Começar aqui
@@ -70,6 +70,7 @@ tools/devshell.ps1                   inicializa MSVC + Windows SDK na sessão
 tools/bootstrap_sdk.ps1              Windows SDK C++ via NuGet (sem admin)
 tools/build_offsets.py               pipeline de offsets (S1.3b)
 tools/validate_offline.py            harness externo de validação em bots (fora do produto)
+tools/hardening_audit.py             auditoria S2.4 read-only (módulos, RX, IAT, handles, telemetria)
 src/core/                            onz-core.exe (C++20, Win32, namespace onz::)
   mem/ proc/ gate/ offsets/          leitura read-only, gate de disco + runtime
   entities/ target/ aim/ human/      pawns/ossos/armas, seleção, SendInput, humanizer
@@ -84,8 +85,9 @@ tools/package_release.ps1             build + stage + ISCC + assinatura minisign
 tools/sign_offsets_feed.py            manifesto Ed25519 do feed de offsets
 docs/offsets.md                      pipeline/REA dos offsets da build
 docs/hub.md                          arquitetura do hub, feed assinado, updater, instalador e evidências
-docs/validation.md                   evidência das sessões offline (S1.10, S2.2, S2.3), hub, refinamentos v4 e v5
-docs/checklist-melhorias.md          checklist dos lotes de refinamentos v0.2 (config v4/v5) e limites
+docs/validation.md                   evidência das sessões offline (S1.10, S2.2, S2.3), hub, refinamentos v4/v5 e S2.4
+docs/hardening.md                    auditoria S2.4 (metodologia, contrato read-only, saídas reais e limites)
+docs/checklist-melhorias.md          checklist dos lotes de refinamentos v0.2 (config v4/v5/S2.4) e limites
 third_party/nlohmann/                JSON (MIT)
 ```
 
@@ -397,6 +399,29 @@ sobre-instalação preservando `config\local.json` (v4/0,25 em disco, migrado pa
 ms/pausa 300 ms) e `hub-v0.2-v5-diag.png`. Não houve sessão ao vivo com input
 físico nesta rodada.
 
+Hardening / auditoria estilo-VAC S2.4 (30/12/2026): `tools\hardening_audit.py`
+(scanner próprio read-only, só `0x1010` + `ReadProcessMemory`) rodou no CS2 em
+partida (pid 17320, `signOnState=6`) com veredito `clean`/0 achados — 3 binários
+sem imports proibidos/telemetria (só o hub tem rede, para updater/feed; 0 URLs
+desconhecidas), fonte 39 arquivos limpa, 191 módulos (0 `onz-*`, 0 raiz
+desconhecida), 200 regiões executáveis/108 666 páginas, 17 DLLs de sistema com
+101 hooks inline todos atribuídos a `gameoverlayrenderer64.dll` (Steam overlay),
+IAT 45 484/45 484 resolvida, 19 handles para o CS2 (1 da auditoria + 18 de
+sistema/allowlist; 0 do ONZ), 0 processos/conexões ONZ. Com o `onz-core`
+anexado em paralelo (`--dry-run`, 5 000 ticks, 0 falhas, 0 sends): 20 handles,
++1 apenas `onz-core.exe 0x1010`; módulos/regiões/integridade/IAT idênticos ao
+baseline; 0 conexões. `onz-panel` e `onz-hub` rodando: 0 conexões; "ESP"
+removido do painel/UI (0 ocorrências por palavra nos binários novos). `ctest`
+1/1, `cargo test --release` 8/8, `node --check` exit 0. Pacote `-SignUpdate`
+refeito: `ONZ-Setup-0.2.0.exe` 5 530 635 bytes (sha256
+`CB56B34BE2F5476ABE2D1A03EB6E2439B756BEE94E13BAD6D9AF033B15F02B07`), `.sig` +
+`latest.json` com assinatura idêntica, hub do stage == release (sha256
+`B9DCF5F4…`), instalação temp validada (15 arquivos, `--verify --soak 1` 7/7
+PASS, dry-run 250 ticks/0 falhas) e sobre-instalação preservou
+`config\local.json` e `stats\last-session.json`. Detalhes, achados e limites em
+[docs/hardening.md](docs/hardening.md). A validação ao vivo com input físico
+segue pendente.
+
 Contrato do gate: **disco** = tamanho + sha256 de `cs2.exe`, `client.dll`,
 `engine2.dll` e `csgo/steam.inf` contra `offsets/builds/27459479/build.json` +
 valores do `steam.inf`; **runtime** = `dwBuildNumber` (contador interno do
@@ -411,7 +436,7 @@ Detalhes em [docs/offsets.md](docs/offsets.md).
 ## Escopo
 
 - **v0.1 (S1):** leitura + alvo + ossos + humanizer + calibração + stats + validação offline em bots (concluído).
-- **v0.2 (S2):** polimento de HS por arma (spray/recuo/RCS, perfis finos, AWP com scope e noscope), triggerbot, `onz-panel` (overlay ESP atual; abas ImGui/D3D11 completas pendentes), ESP/skeleton do recorte, bomb, hub/onboarding/updater/instalador (S2.3 concluído), refinamentos v4 (keybinds/panic, override humano, visibilidade, mix de ossos, lead real, presets) e refinamentos v5 (suavidade da mira: QPC, perfil sino, envelope dos desvios, tremor senoidal, feedforward, override por janela acumulada) concluídos; hardening/auditoria S2.4 pendente.
+- **v0.2 (S2):** polimento de HS por arma (spray/recuo/RCS, perfis finos, AWP com scope e noscope), triggerbot, `onz-panel` (overlay ESP atual; abas ImGui/D3D11 completas pendentes), ESP/skeleton do recorte, bomb, hub/onboarding/updater/instalador (S2.3 concluído), refinamentos v4 (keybinds/panic, override humano, visibilidade, mix de ossos, lead real, presets) e refinamentos v5 (suavidade da mira: QPC, perfil sino, envelope dos desvios, tremor senoidal, feedforward, override por janela acumulada) e hardening/auditoria S2.4 (scanner read-only próprio, strings neutras, zero telemetria — [docs/hardening.md](docs/hardening.md)) concluídos; falta a validação ao vivo com input físico.
 - **Fora do B1:** silent aim, resolver, anti-aim, chams, glow, no flash/smoke, third person, no zoom, skin changer.
 - **Research S3:** raycast/visibilidade (wall check), KMDF em VM, HID, DMA, leaked certs (FACEIT/GC) — sem promessa de bypass.
 

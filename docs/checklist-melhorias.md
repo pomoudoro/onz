@@ -246,3 +246,43 @@ completo e evidências antes/depois em [validation.md](validation.md).
   `onz_override_probe.cpp`; saídas `onz_baseline_out.txt` / `onz_new_out.txt`.
 - **Limites:** sem sessão ao vivo com input físico; `onz-panel` segue overlay ESP
   GDI+; S2.4/updater/tray/FACEIT-GC inalterados.
+
+---
+
+# Lote S2.4 — hardening/auditoria estilo-VAC (30/12/2026)
+
+Pedido: S2.4 do plano v1.3 — scanner próprio estilo-VAC no `cs2.exe` (módulos,
+páginas RX, IAT, handles) provando zero artefato; strings/nomes neutros; zero
+telemetria; auditoria documentada em `docs/`. Metodologia, saídas reais e
+limites completos em [hardening.md](hardening.md).
+
+| # | Item | Estado | Onde | Verificação |
+|---|---|---|---|---|
+| 1 | Scanner read-only próprio | feito | `tools/hardening_audit.py` | abre `cs2.exe` só com `0x1010` + `ReadProcessMemory`; módulos, páginas executáveis, integridade RX × disco, IAT, handles (`NtQuerySystemInformation`), estático/fonte, telemetria runtime, snapshot/`--compare` |
+| 2 | Strings/nomes neutros | feito | `src/panel/main.cpp`, `hub/ui/index.html`, binários rebuildados | "ESP" removido do painel (5 pontos) e da UI; `\bESP\b` = 0 em `onz-panel.exe`, `onz-hub.exe` e `hub/ui/index.html`; scanner estático 0 termos banidos/legados |
+| 3 | Baseline no CS2 em partida | feito | `%TEMP%\opencode\hardening_baseline_s24.{json,log}` | pid 17320 `signOnState=6`; `clean`/0 achados; 191 módulos (0 `onz-*`), 200 regiões exec/108 666 páginas, 17 DLLs/101 hooks todos do `gameoverlayrenderer64.dll`, IAT 45 484/45 484, 19 handles de sistema/auditoria (0 ONZ), 0 processos/conexões ONZ |
+| 4 | Prova com `onz-core` anexado | feito | `%TEMP%\opencode\hardening_with_core_s24.{json,log}`, `core_attached_s24.log` | `--dry-run --pid 17320 --preset casual --duration 40`: 5 000 ticks/0 falhas/0 sends; auditoria `clean`; +1 handle apenas `onz-core.exe 0x1010`; módulos/regiões/integridade/IAT idênticos; 0 conexões |
+| 5 | Runtime `onz-panel`/`onz-hub` | feito | `panel_s24.log`; `runtime_net_check` | painel `--pid 17320 --duration 5` anexou `0x1010`, overlay ativo, 0 conexões (pid 5596); hub do stage rodou 5 s com 0 conexões (pid 3392) |
+| 6 | Testes/rebuild | feito | `ctest`, `cargo test`, `npm run build`, `node --check` | `ctest` 1/1 PASS (7 grupos); `cargo test --release` 8/8 PASS; hub rebuildado (`--no-bundle`); `node --check hub/ui/app.js` exit 0 |
+| 7 | Pacote assinado + instalação | feito | `dist/ONZ-Setup-0.2.0.exe`, `docs/validation.md`, `docs/hub.md` | `-SignUpdate`: stage 14 arquivos/15,11 MB; instalador 5 530 635 B sha256 `CB56B34B…`; `.sig` + `latest.json` idênticos; temp install 15 arquivos, `--verify --soak 1` 7/7 PASS, dry-run casual 250 ticks/0 falhas, uninstall ok; sobre-instalação preservou `config\local.json` e `stats\last-session.json` (sha256 idênticos) |
+| 8 | Documentação | feito | `docs/hardening.md`, `README.md`, `docs/validation.md`, `docs/hub.md`, este checklist | saídas reais, hashes, achados do ambiente, limites e comandos |
+
+## Notas do lote S2.4
+
+- **Contrato read-only:** o scanner repete o mesmo contrato do core (`0x1010`)
+  e nunca abre `PROCESS_VM_WRITE`/`VM_OPERATION`; handles perigosos de
+  `onz-*`/auditoria ou de terceiro fora da allowlist viram achado, e
+  `onz-core.exe` tem de aparecer exatamente com `0x1010`.
+- **Achados do ambiente (não do ONZ):** 17 DLLs de sistema com 101 hooks inline
+  apontando para as duas regiões RWX do `gameoverlayrenderer64.dll` (Steam
+  overlay); 7 páginas privadas `XR` pré-existentes sem atribuição (uma com
+  trampolim `LoadLibraryW`) registradas em `unattributed_exec_regions`; handles
+  de `cs2`/`csrss`/`steam`/`svchost`/`System`/`audiodg` cobertos pela allowlist
+  de sistema.
+- **`hub` e rede:** é o único binário com `ws2_32.dll` (updater assinado + feed
+  de offsets); 54 URLs, 0 desconhecidas, 0 domínios de telemetria. `core` e
+  `panel` não importam rede nem contêm URLs.
+- **Limites:** visão usermode (não cobre kernel/ETW/VAC Live no servidor);
+  `netstat` pontual com hub sem clique; `clean` vale para as superfícies
+  auditadas nesta sessão, não é prova de indetectabilidade. A validação ao vivo
+  com input físico (item seguinte da fila S2) não foi feita nesta rodada.

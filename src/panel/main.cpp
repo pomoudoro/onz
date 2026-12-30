@@ -61,7 +61,7 @@ struct PanelArgs {
 };
 
 void print_usage() {
-    log_line("ONZ / CS2 — onz-panel (overlay ESP read-only, bootstrap S2.1)");
+    log_line("ONZ / CS2 — onz-panel (overlay visual read-only, bootstrap S2.1)");
     log_line("");
     log_line("Uso: onz-panel [opcoes]");
     log_line("");
@@ -372,9 +372,9 @@ int cmd_panel(const PanelArgs& args) {
         if (sign_on >= 0 && sign_on < kSignOnStateFull) {
             std::vector<std::string> lines = {
                 "aguardando partida (signOnState=" + std::to_string(sign_on) + ", precisa >= 6)",
-                "entre em partida para desenhar esqueleto/ESP",
+                "entre em partida para desenhar o overlay visual",
             };
-            draw_panel_hud(g, width, height, fmt("ONZ / CS2 · ESP · build %d", a.meta.build), lines, {});
+            draw_panel_hud(g, width, height, fmt("ONZ / CS2 · overlay · build %d", a.meta.build), lines, {});
             overlay.end_frame();
             std::this_thread::sleep_for(std::chrono::milliseconds(80));
             continue;
@@ -673,11 +673,11 @@ int cmd_panel(const PanelArgs& args) {
             hud.push_back(fmt("overlay=%s  visibilidade=m_bSpottedByMask bit local (aprox S2; raycast real S3)  --help",
                               args.capture_visible ? "capture-visible" : "stream-proof"));
             hc.push_back(c_dim);
-            draw_panel_hud(g, width, height, fmt("ONZ / CS2 · ESP · build %d · %s", a.meta.build, kVersion), hud, hc);
+            draw_panel_hud(g, width, height, fmt("ONZ / CS2 · overlay · build %d · %s", a.meta.build, kVersion), hud, hc);
         } else {
             std::vector<std::string> hud = {"leitura falhou/aguardando: view matrix, angulos ou entity list",
                                             fmt("signOnState=%d", sign_on)};
-            draw_panel_hud(g, width, height, fmt("ONZ / CS2 · ESP · build %d", a.meta.build), hud, {});
+            draw_panel_hud(g, width, height, fmt("ONZ / CS2 · overlay · build %d", a.meta.build), hud, {});
         }
 
         overlay.end_frame();

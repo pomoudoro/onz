@@ -310,6 +310,9 @@ cargo test --release --manifest-path hub\src-tauri\Cargo.toml verifies_manifest
 | Instalação silenciosa em dir temp (v5) | exit 0; 15 arquivos; presets v5 (casual/pro/rage residual 2,5; streamer 3,0); `onz-hub.exe` == stage; `onz-core --verify --soak 1` 7/7 PASS `SMOKE OK`; `--dry-run --preset casual --duration 2` 250 ticks/0 falhas; desinstalação removeu o diretório |
 | Sobre-instalação em `%LOCALAPPDATA%\Programs\ONZ` (v5) | exit 0; `config\local.json` (v4, residual 0,25) e `stats\last-session.json` preservados (sha256 idênticos); `config/default.json` e presets atualizados para v5; hub instalado == stage |
 | Hub instalado v5 com `local.json` v4 real | abriu e migrou em memória: Configuração mostrou `Resíduo takeover 2.50°`, `Janela takeover 80 ms`, `Pausa takeover 300 ms` (origem `config/local.json`, estado `SALVO`) — `docs/validation/hub-v0.2-v5-{installed,config,diag}.png`; `onz-core --run --config` com o mesmo `local.json` logou `humanizer .... ... override=sim(acum 2.5deg/80ms pausa 300ms) graca=100ms` |
+| Reempacote v0.2 (S2.4 strings neutras, 30/12) | `ctest` 1/1 PASS, `cargo test --release` **8/8 PASS**, `node --check hub/ui/app.js` exit 0; `npm run build` (Tauri `--no-bundle`) ok; `\bESP\b` = 0 em `onz-panel.exe`, `onz-hub.exe` e `hub/ui/index.html`; stage 14 arquivos/15,11 MB; `ONZ-Setup-0.2.0.exe` 5 530 635 bytes (sha256 `CB56B34B…`), `.sig` + `latest.json` com assinatura idêntica; hub do stage == release (sha256 `B9DCF5F4…`), painel do stage == build (`782D7522…`); auditoria S2.4 `clean` em [hardening.md](hardening.md) |
+| Instalação silenciosa em dir temp (S2.4) | exit 0; 15 arquivos; 4 presets v5; `onz-hub.exe` e `bin\onz-panel.exe` == stage; `onz-core --verify --soak 1` 7/7 PASS `SMOKE OK`; `--dry-run --preset casual --duration 2` 250 ticks/0 falhas/0 sends; desinstalação exit 0 removeu o diretório |
+| Sobre-instalação em `%LOCALAPPDATA%\Programs\ONZ` (S2.4) | exit 0; `config\local.json` (v4 em disco, sha256 `4E2D1E6D…`) e `stats\last-session.json` (sha256 `00C93FFA…`) preservados idênticos; `onz-hub.exe`, `bin\onz-core.exe`, `bin\onz-panel.exe`, `config/default.json` e presets iguais ao stage |
 
 ### Limites do que foi verificado
 
@@ -349,5 +352,6 @@ tools/package_release.ps1               build + stage + ISCC + assinatura/latest
 tools/sign_offsets_feed.py              manifesto Ed25519 do feed de offsets
 docs/validation/hub-s2.3-*.png          capturas da UI instalada (S2.3)
 docs/validation/hub-v0.2-*.png          capturas da UI v0.2 (Início recolhido, Teclas & panic, Diagnóstico, modal, hub instalado)
+docs/hardening.md                       auditoria S2.4 (scanner read-only, strings neutras, zero telemetria, evidências)
 docs/checklist-melhorias.md             checklist do lote v0.2/config v4 (core, hub, presets, testes, pacote)
 ```

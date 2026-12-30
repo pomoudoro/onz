@@ -543,3 +543,85 @@ inclui o deslocamento do próprio alvo, ~19° em 472 ms). Drift humano de -8°/s
   e pelo hub; o arquivo em disco só é regravado quando o He clicar **Salvar** no
   hub (ou aplicar um preset). Presets e `default.json` instalados já são v5.
 - **S2.4 / updater / tray / FACEIT/GC:** mesmos limites dos lotes anteriores.
+
+---
+
+# Hardening / auditoria estilo-VAC — S2.4 (30/12/2026)
+
+Scanner próprio `tools/hardening_audit.py` (Python/ctypes + pefile), somente
+leitura: abre `cs2.exe` com `0x1010`
+(`PROCESS_VM_READ|PROCESS_QUERY_LIMITED_INFORMATION`), lê por
+`ReadProcessMemory`, mapeia páginas com `VirtualQueryEx`, valida integridade RX
+contra o disco (com relocações e hooks inline), resolve a IAT pela EAT crua,
+enumera handles ao `cs2.exe` via `NtQuerySystemInformation` e checa
+superfície estática/fonte/telemetria. Metodologia completa, comandos e limites
+em [hardening.md](hardening.md).
+
+CS2 em partida: pid `17320`, `signOnState=6`, build `27459479`.
+
+## Baseline
+
+| Checagem | Resultado |
+|---|---|
+| Veredito | `clean`, 0 achados, 13,44 s |
+| Estático — `onz-core.exe` | 752 640 B, sha256 `cd61ced2…`; 0 imports proibidos, 0 rede, 0 URLs |
+| Estático — `onz-panel.exe` | 583 168 B, sha256 `782d7522…`; 0 imports proibidos, 0 rede, 0 URLs; 0 ocorrências de "ESP" por palavra |
+| Estático — `onz-hub.exe` | 14 384 640 B, sha256 `b9dcf5f4…`; 0 imports proibidos; rede só `ws2_32.dll` (updater/feed); 54 URLs (9 conhecidas, 45 ruído, 0 desconhecidas); 0 ocorrências de "ESP" por palavra |
+| Fonte | 39 arquivos (`src/`, `hub/src-tauri/src/`, `hub/ui/`); 0 APIs proibidas, 0 telemetria, 0 nomes legados |
+| Módulos | 191 (`jogo` 61, `windows` 124, `steam` 5, `defender` 1); 0 `onz-*`; 0 raiz desconhecida |
+| Páginas executáveis | 200 regiões / 108 666 páginas (`IMAGE` 108 636, `PRIVATE` 30; `XR` 108 643, `XRW` 23); 2 regiões RWX atribuídas a `gameoverlayrenderer64.dll`; 7 páginas privadas XR pré-existentes sem atribuição registradas em `unattributed_exec_regions` |
+| Integridade RX × disco | 191 módulos; 17 DLLs divergentes com 101 hooks inline, todos para regiões RWX de `gameoverlayrenderer64.dll`; 0 hooks desconhecidos |
+| IAT | 188 módulos, 45 484 slots, 45 484 resolvidos, 0 zero/fora/sem-export/erro |
+| Handles para `cs2.exe` | 19 (1 da auditoria `python.exe 0x1010` + 18 de `audiodg`/`cs2`/`csrss`/`nvcontainer`/`steam`/`svchost`/`System`, sistema/allowlist); 0 do ONZ; 0 achados |
+| Telemetria runtime | 0 processos `onz-*`, 0 conexões |
+
+DLLs com hooks do Steam overlay: `USER32.dll` 30, `DXGI.DLL` 14, `HID.DLL`
+11, `AUDIOSES.DLL` 10, `KERNEL32.DLL` 7, `SETUPAPI.dll` 6, `WINMM.dll` 4,
+`MMDevApi.dll` 4, `KERNELBASE.dll` 4, `d3d9.dll` 2, `combase.dll` 2,
+`SHELL32.dll` 2, `ntdll.dll` 1, `d3d11.dll` 1, `fastprox.dll` 1,
+`IMM32.DLL` 1, `GDI32.dll` 1.
+
+## Com `onz-core` anexado
+
+`onz-core --dry-run --pid 17320 --preset casual --duration 40` (pid 17428) em
+paralelo à segunda auditoria: 5 000 ticks, 0 falhas de leitura, 0 sends,
+`quedas=0`, attach `0x1010`, gates de disco/runtime ok.
+
+| Comparação baseline → com core | Resultado |
+|---|---|
+| Módulos / regiões executáveis | +0 / -0 |
+| Integridade RX / IAT | iguais |
+| Handles | +1: apenas `onz-core.exe` pid 17428 `0x1010` (`VM_READ\|QUERY_LIMITED_INFORMATION`) |
+| Processos `onz-*` / conexões | 1 (`onz-core.exe`) / 0 |
+| Veredito | `clean`, 0 achados, 13,56 s |
+
+## Runtime e testes
+
+| Checagem | Resultado |
+|---|---|
+| `onz-panel.exe --pid 17320 --duration 5` | anexou `0x1010`, gates ok, overlay ativo (`fps=60`, `stream-proof=on`); `runtime_net_check` viu `onz-panel.exe` pid 5596, 0 conexões |
+| `dist\stage\onz-hub.exe` (5 s, janela oculta) | `runtime_net_check` viu `onz-hub.exe` pid 3392, 0 conexões; encerrado depois |
+| Rebuild C++/hub com strings neutras | `cmake --build --preset x64-release` ok; `npm run build` (Tauri `--no-bundle`) ok; `\bESP\b` = 0 em `onz-panel.exe`, `onz-hub.exe` e `hub/ui/index.html` |
+| `ctest --test-dir build\x64-release --output-on-failure` | 1/1 PASS (`onz_core_tests`, 7 grupos) |
+| `cargo test --release --manifest-path hub\src-tauri\Cargo.toml` | 8/8 PASS |
+| `node --check hub\ui\app.js` | exit 0 |
+| `tools/package_release.ps1 -SignUpdate` | stage 14 arquivos/15,11 MB; `ONZ-Setup-0.2.0.exe` 5 530 635 B (sha256 `CB56B34BE2F5476ABE2D1A03EB6E2439B756BEE94E13BAD6D9AF033B15F02B07`); `.sig` + `latest.json` com assinatura idêntica; hub do stage == release (`b9dcf5f4…`), painel do stage == build (`782d7522…`) |
+| Instalação silenciosa em dir temp | exit 0; 15 arquivos; 4 presets; hub e painel == stage; `onz-core --version` 0.2.0; `--verify --soak 1` 7/7 PASS `SMOKE OK`; `--dry-run --preset casual --duration 2` 250 ticks/0 falhas/0 sends; desinstalação exit 0 removeu o diretório |
+| Sobre-instalação em `%LOCALAPPDATA%\Programs\ONZ` | exit 0; `config\local.json` (ainda v4 em disco) e `stats\last-session.json` preservados com sha256 idênticos; binários/default/presets iguais ao stage |
+
+## Limites
+
+- **Visão usermode:** não cobre callbacks de kernel, ETW/serviços do Windows,
+  outros processos além do `cs2.exe` nem VAC Live/VACnet no servidor; `clean`
+  vale para as superfícies auditadas nesta sessão, não é prova de
+  indetectabilidade.
+- **Pré-existentes do ambiente:** 101 hooks inline/2 regiões RWX do
+  `gameoverlayrenderer64.dll` (Steam overlay) e 7 páginas privadas XR sem
+  atribuição (uma com trampolim `LoadLibraryW`) já estavam no processo antes do
+  ONZ; o snapshot baseline registra tudo para comparação futura.
+- **Amostragem de rede:** `netstat -ano` num instante com o processo vivo; o hub
+  só conecta sob demanda (updater/feed) e não foi clicado no teste de runtime —
+  URLs/APIs e domínios de telemetria são cobertos pela checagem estática.
+- **Sem input físico:** continua pendente a validação ao vivo com mouse/teclado
+  físicos (item seguinte da fila S2); esta rodada usou `--dry-run` e overlay
+  temporário com CS2 em partida e sem cliques.
