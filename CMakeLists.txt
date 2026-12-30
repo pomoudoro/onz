@@ -19,6 +19,11 @@ endif()
 
 add_executable(onz-core
   src/core/main.cpp
+  src/core/common.cpp
+  src/core/proc/proc.cpp
+  src/core/mem/mem.cpp
+  src/core/offsets/offsets.cpp
+  src/core/gate/gate.cpp
 )
 
 target_include_directories(onz-core PRIVATE

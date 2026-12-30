@@ -64,9 +64,34 @@ no smoke test (`--verify` do `onz-core`, S1.4). O único campo manual é
 | `dwWindowWidth` | engine2.dll | `0x9B42D8` | rip_rel32 | `0x210297` |
 | `dwWindowHeight` | engine2.dll | `0x9B42DC` | rip_rel32 | `0x21029F` |
 
-Campos por pattern: `dwNetworkGameClient_signOnState = 0x230` (site `engine2.dll + 0x7D72E`).
+Campos por pattern:
+
+| Campo | Módulo | Offset | Site único (RVA) |
+|---|---|---|---|
+| `dwNetworkGameClient_signOnState` | engine2.dll | `0x230` | `0x7D72E` |
+| `dwGameEntitySystem_highestEntityIndex` | client.dll | `0x2120` | `0x9F73ED` |
 
 Notas:
+
+- **`dwBuildNumber` não é o buildid do Steam.** O `dwBuildNumber` (engine2+`0x6B2D18`)
+  é um contador interno do engine: na build 27459479 (Patch 1.42.0.2) ele vale
+  `14202` em memória, enquanto o `buildid` do Steam/manifest é `27459479`. O
+  valor de runtime fica fixado em `build.json` como `dw_build_number` (lido com
+  os binários exatos deste build, gate de disco ok) e o gate de runtime compara
+  a memória contra ele. O gate de disco (sha256 + `steam.inf`) é a âncora do
+  buildid do Steam; o gate de runtime é a âncora do engine.
+- **`dwGameEntitySystem_highestEntityIndex` não serve de limite de iteração.**
+  Em runtime nesta build vimos pawns em índices 303..337 com o valor em `0x2120`
+  igual a 172. O walker do `onz-core` percorre os 64 chunks de 512 descritores
+  (array de ponteiros de chunk em `CGameEntitySystem + 0x10`; descritor
+  `CEntityIdentity` de `0x70` bytes; `+0x0` = `CEntityInstance*`). O campo fica
+  derivado e registrado, mas não é usado como bound.
+- **Cadeia de ossos / cena (confirmada em runtime):** `CEntityInstance + 0x330`
+  (`m_pGameSceneNode`) → `CGameSceneNode + 0xC8` (`m_vecAbsOrigin`, Vec3) e
+  `+0xB8` (`m_angRotation`). `dwViewMatrix` é uma matriz 4x4 row-major: as
+  linhas de clip são `m[0..3]` (x), `m[4..7]` (y), `m[12..15]` (w) e a projeção
+  é `sx = W/2 + (cx/cw)*(W/2)`, `sy = H/2 - (cy/cw)*(H/2)` com
+  `dwWindowWidth/Height` do engine2. Validado no smoke S1.4 (passo 5).
 
 - `dwEntityList` e `dwGameEntitySystem` apontam para o mesmo endereço nesta
   build — confirmado por dois sites independentes (`mov [rip+...], rcx; jmp`

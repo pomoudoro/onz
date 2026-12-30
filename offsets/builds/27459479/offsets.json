@@ -239,6 +239,17 @@
       "xref": "mov r8d, [rcx+0x230]; lea rcx, [rip+?] (getter de signOnState)",
       "verified": true
     },
+    "dwGameEntitySystem_highestEntityIndex": {
+      "module": "client.dll",
+      "offset": 8480,
+      "rva": "0x2120",
+      "method": "pattern_disp",
+      "pattern": "FF 81 {u32} 48 85 D2",
+      "pattern_use": 0,
+      "match_rva": "0x9F73ED",
+      "xref": "inc dword [rcx+0x2120]; test rdx, rdx (CGameEntitySystem::AddEntity): contador de entidades usadas no walker de chunks",
+      "verified": true
+    },
     "C_BaseEntity.m_pGameSceneNode": {
       "module": "client.dll",
       "offset": 816,

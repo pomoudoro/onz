@@ -149,6 +149,11 @@ PATTERN_FIELDS = [
         "pattern": "44 8B 81 {u32} 48 8D 0D", "use": 0,
         "xref": "mov r8d, [rcx+0x230]; lea rcx, [rip+?] (getter de signOnState)",
     },
+    {
+        "name": "dwGameEntitySystem_highestEntityIndex", "module": "client.dll",
+        "pattern": "FF 81 {u32} 48 85 D2", "use": 0,
+        "xref": "inc dword [rcx+0x2120]; test rdx, rdx (CGameEntitySystem::AddEntity): contador de entidades usadas no walker de chunks",
+    },
 ]
 
 TOKEN_RE = re.compile(r"\{(\w+)\}|(\?\?)|([0-9a-fA-F]{2})")
@@ -385,7 +390,7 @@ def derive(build: int, game_dir: Path, repo_root: Path) -> dict:
         if not res:
             continue
         match_va, value, _ = res
-        if value <= 0 or value > 0x2000:
+        if value <= 0 or value > 0x10000:
             failures.append(f"{entry['name']}: displacement {value:#x} fora de faixa plausivel")
             continue
         fields_out[entry["name"]] = {

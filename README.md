@@ -17,7 +17,7 @@
 | Etapa | Estado |
 |---|---|
 | **S0** — destravar (toolchain, repo, `build.json`) | ✅ concluído |
-| **S1** — v0.1 só mira (`onz-core`) | 🚧 em construção |
+| **S1** — v0.1 só mira (`onz-core`) | 🚧 em construção — S1.1–S1.4 ok (smoke 7/7 em bots) |
 | **S2** — v0.2 cara de produto (`onz-panel`, `onz-hub`) | ⏳ |
 | **S3** — v1.0 público + research | ⏳ |
 
@@ -78,11 +78,20 @@ Quem já tem o Windows SDK instalado (`Windows Kits\10`) não precisa do passo 2
 ## Uso (v0.1)
 
 ```text
-onz-core --attach [--dry-run]     lê, escolhe alvo, loga FOV/ângulo (não move o mouse)
-onz-core --calibrate              mede counts/grau da sua sensibilidade e grava no config
-onz-core --verify                 build gate em 2 pontas + offsets da build
-onz-core --stats                  última sessão (aquisição, hit rate, reação)
+onz-core --version                versão e build alvo
+onz-core --attach                 anexa read-only; processo, módulos, gate de disco + runtime
+onz-core --verify [--soak 60]     smoke S1.4: gate em 2 pontas + 7 passos do games/cs2.md §8
+onz-core --attach --dry-run       (S1.5+) lê, escolhe alvo, loga FOV/ângulo (não move o mouse)
+onz-core --calibrate              (S1.7) mede counts/grau da sua sensibilidade e grava no config
+onz-core --stats                  (S1.9) última sessão (aquisição, hit rate, reação)
 ```
+
+Contrato do gate: **disco** = tamanho + sha256 de `cs2.exe`, `client.dll`,
+`engine2.dll` e `csgo/steam.inf` contra `offsets/builds/27459479/build.json` +
+valores do `steam.inf`; **runtime** = `dwBuildNumber` (contador interno do
+engine, `14202` nesta build — não é o buildid do Steam) e
+`dwNetworkGameClient`/`signOnState`. Divergência = recusa antes de ler entidade.
+Detalhes em [docs/offsets.md](docs/offsets.md).
 
 ## Pipeline de offsets
 

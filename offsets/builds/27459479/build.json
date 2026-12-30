@@ -3,6 +3,8 @@
   "product": "cs2",
   "app_id": 730,
   "build": 27459479,
+  "dw_build_number": 14202,
+  "dw_build_number_note": "dwBuildNumber (engine2.dll+0x6B2D18) e um contador interno do engine, nao o buildid do Steam (27459479). Valor lido em runtime em 2026-12-29 com os binarios exatos deste build.json (gate de disco ok). O gate de runtime compara a memoria contra este valor.",
   "patch_version": "1.42.0.2",
   "client_version": 2000955,
   "server_version": 2000955,
