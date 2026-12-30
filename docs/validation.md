@@ -309,3 +309,51 @@ na de 8 s), com `weapon_ticks` em 100% dos ticks na classe armada
   travar quando um bot fica atrás de cobertura.
 - **Painel:** a correção de z-order em `overlay.cpp` só altera a exibição do
   overlay; não toca leitura de memória, mira ou inputs.
+
+## S2.3 — Hub, onboarding, updater e instalador (30/12/2026)
+
+Entrega `onz-hub` (Tauri 2 + UI estática), parada graciosa por `--stop-event` no
+core, feed de offsets Ed25519, updater Tauri assinado (minisign) e instalador
+Inno Setup per-user `ONZ-Setup-0.2.0.exe`. Arquitetura, comandos e limites em
+[docs/hub.md](docs/hub.md).
+
+- **Core/parada graciosa:** `--verify --soak 2` no build 0.2.0 → gate disco/runtime
+  ok, 7/7 PASS, `SMOKE OK`. Evento nomeado sinalizado em `--dry-run --duration 20
+  --stop-event <nome>` → saída em ~14 ms, sem travar.
+- **Backend do hub (`cargo test --release`):** 5/5 PASS — verificação Ed25519
+  (válido, adulterado, chave errada), feed HTTP local (download do manifesto +
+  2 arquivos, sha256 conferido, gravação no layout), path traversal recusado,
+  build 27459479 detectada no repo e manifesto assinado pela chave privada real
+  (`ONZ_TEST_SIGNED_MANIFEST`) aceito pela pubkey embutida. `tools/sign_offsets_feed.py`
+  gerou o feed de teste (pubkey `6d92ad40…`, 3 arquivos).
+- **Pacote/assinatura:** `tools/package_release.ps1 -SignUpdate` → stage com 10
+  arquivos (14,7 MB) e `dist\ONZ-Setup-0.2.0.exe` (5,2 MB); `.sig` minisign com
+  `--app-version 0.2.0`; `dist\latest.json` com `signature` idêntica ao `.sig` e
+  pubkey do `tauri.conf.json` idêntica ao `.pub` do par de chaves local.
+- **Instalador Inno Setup (silencioso, sem admin):** instalação em diretório temp
+  exit 0 com layout completo (`onz-hub.exe`, `bin\onz-core.exe`, `bin\onz-panel.exe`,
+  `config\default.json`, `offsets\builds\27459479\*.json`, LICENSE, README,
+  unins000). `onz-core.exe --version` → `onz-core 0.2.0`; `--verify --soak 1` pelo
+  layout instalado → gate + offsets resolvidos na instalação, 7/7 PASS,
+  `SMOKE OK`. Reinstalação silenciosa sobre a instalação existente exit 0 e
+  preservou `stats\last-session.json`. Desinstalação silenciosa exit 0 e removeu
+  o diretório por completo.
+- **Hub instalado (UI):** `check_build` com CS2 em partida (pid 17320) mostrou
+  `build validada em runtime: Build 27459479 validada em disco + runtime (attach
+  read-only ok)` (`hub-s2.3-installed-build.png`). Anexar pela UI deixou
+  `onz-core` (pid 14852) e `onz-panel` (pid 33724) vivos; log do core:
+  `attach ....... ok pid 17320`, `acesso 0x1010`, `runtime gate . build ok
+  signOnState=6 (em partida)`, `modo=live`, com guarda de foco
+  (`hub-s2.3-attached.png`). Desanexar logou `parada ........ solicitada pelo hub;
+  soltando botoes`, encerrou a sessão em 24,6 s/3070 ticks/0 falhas de leitura,
+  0 sends (CS2 desfocado/minimizado; guarda de foco suprimiu input), gravou stats e
+  encerrou core+panel; o hub seguiu vivo.
+- **Onboarding/instalação visual:** `hub-s2.3-installed.png` mostra o hub
+  instalado com raiz temp, CS2 aberto, build 27459479 e config v3 resumida
+  (`fov 8° · rcs on · scope auto · trigger off`).
+- **Limites:** não houve release pública no repo privado, então o check do updater
+  retornou a mensagem honesta `sem atualização acessível no canal de releases:
+  Could not fetch a valid release JSON from the remote`; o fluxo real
+  `latest.json → download verificado → Inno silencioso` não foi exercitado ponta a
+  ponta (só as peças: assinatura, `latest.json`, instalador silencioso). Cliques
+  no tray e input ao vivo via hub (CS2 focado) não foram exercitados nesta rodada.

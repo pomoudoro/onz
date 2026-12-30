@@ -10,7 +10,7 @@
 **ONZ / CS2** · `de primeira.` · cheat externo **read-only** com mira por input humanizado.
 
 > Licença: **GPL-3.0** · build alvo: `27459479` (Patch 1.42.0.2, 16/12/2026)
-> Escopo v0.1: **100% mira** — leitura externa + humanizer. Sem escrita em memória, sem injeção, sem hook, sem driver.
+> Escopo v0.2 (S2): leitura externa read-only + mira humanizada + RCS/scope/triggerbot + hub/instalador. Sem escrita em memória, sem injeção, sem hook, sem driver.
 
 ## Estado
 
@@ -18,7 +18,7 @@
 |---|---|
 | **S0** — destravar (toolchain, repo, `build.json`) | ✅ concluído |
 | **S1** — v0.1 só mira (`onz-core`) | ✅ concluído — S1.1–S1.10: gate 2 pontas + smoke 7/7, offsets 19 globais/39 campos, alvo/FOV/histerese, ossos, mira `SendInput` calibrada, humanizer v1, config/stats e 3 sessões offline (71.4% hits, 10 kills HS, reação 186 ms, aquisição 351 ms, erro 0.38°) |
-| **S2** — v0.2 cara de produto (`onz-panel`, `onz-hub`, RCS/spray, triggerbot, perfis finos por arma, AWP scope/noscope, ESP/skeleton) | 🔄 em andamento — S2.1 `onz-panel` ESP/skeleton validado; S2.2 mira precisa (humanizer v2 + lead + config v2); S2.3 interno perfis por arma (AK/M4/AWP/SSG/pistol/Deagle) + RCS + scope auto + triggerbot validados offline (config v3) |
+| **S2** — v0.2 cara de produto (`onz-panel`, `onz-hub`, RCS/spray, triggerbot, perfis finos por arma, AWP scope/noscope, ESP/skeleton) | 🔄 em andamento — S2.1 `onz-panel` ESP/skeleton validado; S2.2 mira precisa (humanizer v2 + lead + config v2); S2.3 perfis por arma (AK/M4/AWP/SSG/pistol/Deagle) + RCS + scope auto + triggerbot validados offline (config v3) + `onz-hub` Tauri 2 (onboarding, tray, updater assinado, feed de offsets Ed25519) + instalador Inno Setup `ONZ-Setup-0.2.0.exe` validado; S2.4 pendente |
 | **S3** — v1.0 público + research (raycast/visibilidade, ...) | ⏳ |
 
 ## Arquitetura (B1)
@@ -29,13 +29,19 @@
         └───────────────▲─────────────────────────────────────────────────┘
                         │ PROCESS_VM_READ + ReadProcessMemory (SÓ leitura)
         ┌───────────────┴──────────────┐        ┌───────────────────────────┐
-        │ onz-core.exe (C++20 x64)     │◄──────►│ onz-panel (S2)            │
-        │ proc → build gate → offsets  │  pipe  │ FOV circle · HUD · status │
-        │ → entities → alvo → humanizer│ config │ abas · config · hotkeys   │
+        │ onz-core.exe (C++20 x64)     │◄──────►│ onz-panel.exe             │
+        │ proc → build gate → offsets  │ status │ overlay ESP (S2.1):       │
+        │ → entities → alvo → humanizer│ config │ FOV circle · HUD · status │
+        │ RCS · scope · triggerbot     │        │                           │
         └───────────────┬──────────────┘        └───────────────────────────┘
-                        │ SendInput relativo
-                        ▼
-                   mouse do Windows ──► câmera do jogo
+                        │ SendInput relativo              ▲
+                        ▼                                 │ spawn + --stop-event
+                   mouse do Windows ──► câmera do jogo   │
+                                  ┌──────────────────────┴────────────────┐
+                                  │ onz-hub.exe (Tauri 2, Rust)           │
+                                  │ onboarding · tray · updater assinado  │
+                                  │ feed de offsets Ed25519 · check_build │
+                                  └───────────────────────────────────────┘
 ```
 
 Contratos invioláveis:
@@ -61,8 +67,14 @@ src/core/                            onz-core.exe (C++20, Win32, namespace onz::
   entities/ target/ aim/ human/      pawns/ossos/armas, seleção, SendInput, humanizer
   assist/                            RCS, scope controller (AWP/SSG) e triggerbot
   config/ stats/                     config JSON e estatísticas de sessão
+src/panel/                            onz-panel.exe (overlay ESP Win32/GDI+)
+hub/                                 onz-hub (Tauri 2): UI estática + backend Rust + tray/updater
+installer/onz.iss                     instalador Inno Setup per-user (sem admin)
+tools/package_release.ps1             build + stage + ISCC + assinatura minisign/latest.json
+tools/sign_offsets_feed.py            manifesto Ed25519 do feed de offsets
 docs/offsets.md                      pipeline/REA dos offsets da build
-docs/validation.md                   evidência das sessões offline (S1.10, S2.2 e S2.3)
+docs/hub.md                          arquitetura do hub, feed assinado, updater, instalador e evidências
+docs/validation.md                   evidência das sessões offline (S1.10, S2.2, S2.3) e hub
 third_party/nlohmann/                JSON (MIT)
 ```
 
@@ -82,7 +94,41 @@ cmake --build --preset x64-release
 
 Quem já tem o Windows SDK instalado (`Windows Kits\10`) não precisa do passo 2 — o `devshell.ps1` detecta pelo registro.
 
-## Uso (v0.1)
+### Hub, updater e instalador (S2.3)
+
+Requisitos: Node/npm, Rust (`%USERPROFILE%\.cargo\bin`), WebView2 Runtime e Inno Setup 6
+(`winget install --id JRSoftware.InnoSetup --scope user`).
+
+```powershell
+# build C++ + hub (Tauri 2) + stage + instalador dist\ONZ-Setup-0.2.0.exe
+.\tools\package_release.ps1
+# com updater assinado (.sig + dist\latest.json; chaves ficam fora do repo)
+$env:TAURI_SIGNING_PRIVATE_KEY_PATH = "$env:LOCALAPPDATA\onz\keys\hub_updater.key"
+$env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<senha>"
+.\tools\package_release.ps1 -SignUpdate
+# testes do backend Rust (feed Ed25519 + HTTP local + path traversal)
+cargo test --release --manifest-path hub\src-tauri\Cargo.toml
+```
+
+Detalhes de arquitetura, feed de offsets assinado, chaves, flags do instalador e
+limitações em [docs/hub.md](docs/hub.md).
+
+## Uso (v0.2)
+
+### Hub e instalador
+
+Instale `dist\ONZ-Setup-0.2.0.exe` (per-user em `%LOCALAPPDATA%\Programs\ONZ`, sem
+admin) ou rode `hub\src-tauri\target\release\onz-hub.exe` após o build. Fluxo da UI:
+**01 Instalação** (detecta `bin\onz-core.exe`/`bin\onz-panel.exe`/offsets) →
+**02 Checar build** (`onz-core --version` + `--attach` read-only; gate de disco +
+runtime) → **Sincronizar offsets** (incluídos da build 27459479 ou feed Ed25519) →
+**03 Iniciar CS2** → **04 Jogar agora** (anexa core + overlay; desanexar/fechar pelo
+tray sinaliza `--stop-event` e solta os botões). **05 Atualizações** consulta o
+updater assinado do Tauri 2 (GitHub Releases `latest.json`; o repo privado ainda
+não tem release pública, então a UI informa "sem canal" e os offsets incluídos
+seguem funcionando).
+
+### CLI do core
 
 ```text
 onz-core --version                versão e build alvo
@@ -98,6 +144,8 @@ onz-core --stats [--json]         resumo da última sessão (stats/last-session.
 
 Opções: --pid <pid>  --offsets-dir <dir>  --config <arquivo>  --duration <seg>
         --seed <n>   --soak <segundos>    --json
+        --stop-event <nome>           (--run/--dry-run) evento Win32 que encerra o
+                                      loop com release de botões; usado pelo hub
 ```
 
 ### Config e times
@@ -173,6 +221,19 @@ de scope engolidos; total S2.3 **84 tiros/81 hits (96,4%)**. Metodologia, tabela
 por sessão e limites em [docs/validation.md](docs/validation.md); evidência bruta
 em `docs/validation/`.
 
+Validação S2.3 — hub/instalador (30/12/2026): backend Rust **5/5 testes**
+(manifesto Ed25519 válido/adulterado/chave errada, feed HTTP local baixando e
+validando sha256 antes de gravar, path traversal recusado, build alvo e assinatura
+real conferida contra a pubkey embutida); `ONZ-Setup-0.2.0.exe` (5,2 MB) instalado
+silenciosamente em diretório temp; `onz-core 0.2.0` e `--verify --soak 1` com
+**7/7 PASS/SMOKE OK** a partir do layout instalado; reinstalação preservou stats;
+hub instalado: `check_build` **runtime ok**, anexar deixou core+panel vivos
+(`attach ok`, `acesso 0x1010`, `signOnState=6`), desanexar logou
+`parada ........ solicitada pelo hub; soltando botoes` e encerrou a sessão com
+0 falhas de leitura; desinstalação silenciosa removeu o diretório por completo.
+O updater contra release pública e cliques no tray não foram exercitados (repo
+privado sem release); detalhes, capturas e limites em [docs/hub.md](docs/hub.md).
+
 Contrato do gate: **disco** = tamanho + sha256 de `cs2.exe`, `client.dll`,
 `engine2.dll` e `csgo/steam.inf` contra `offsets/builds/27459479/build.json` +
 valores do `steam.inf`; **runtime** = `dwBuildNumber` (contador interno do
@@ -187,7 +248,7 @@ Detalhes em [docs/offsets.md](docs/offsets.md).
 ## Escopo
 
 - **v0.1 (S1):** leitura + alvo + ossos + humanizer + calibração + stats + validação offline em bots (concluído).
-- **v0.2 (S2):** polimento de HS por arma (spray/recuo/RCS, perfis finos, AWP com scope e noscope), triggerbot, `onz-panel` (ImGui/D3D11, stream proof), ESP/skeleton do recorte, bomb, hub/onboarding/updater.
+- **v0.2 (S2):** polimento de HS por arma (spray/recuo/RCS, perfis finos, AWP com scope e noscope), triggerbot, `onz-panel` (overlay ESP atual; abas ImGui/D3D11 completas pendentes), ESP/skeleton do recorte, bomb, hub/onboarding/updater/instalador (S2.3 concluído).
 - **Fora do B1:** silent aim, resolver, anti-aim, chams, glow, no flash/smoke, third person, no zoom, skin changer.
 - **Research S3:** raycast/visibilidade (wall check), KMDF em VM, HID, DMA, leaked certs (FACEIT/GC) — sem promessa de bypass.
 

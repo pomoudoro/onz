@@ -19,6 +19,12 @@ __pycache__/
 /stats/
 *.log
 
+# hub / release artifacts
+/hub/node_modules/
+/hub/src-tauri/target/
+/hub/src-tauri/gen/
+/dist/
+
 # editors
 .vs/
 .vscode/

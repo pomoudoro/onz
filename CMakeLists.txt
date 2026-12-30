@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(onz VERSION 0.1.0 LANGUAGES CXX)
+project(onz VERSION 0.2.0 LANGUAGES CXX)
 
 if(NOT MSVC)
   message(FATAL_ERROR "ONZ core exige MSVC x64 (cl.exe). Rode tools/devshell.ps1 antes do cmake.")

@@ -1,0 +1,14 @@
+{
+  "name": "onz-hub",
+  "private": true,
+  "version": "0.2.0",
+  "description": "ONZ / CS2 launcher, onboarding e updater",
+  "scripts": {
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build --no-bundle"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ONZ",
+  "version": "0.2.0",
+  "identifier": "com.onz.cs2",
+  "build": {
+    "frontendDist": "../ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "ONZ / CS2",
+        "width": 1040,
+        "height": 760,
+        "minWidth": 900,
+        "minHeight": 640,
+        "center": true,
+        "resizable": true,
+        "backgroundColor": "#0A0C0F"
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' data:"
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png"
+    ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYwRjU0RUU3QzExRUVGQUUKUldTdTd4N0I1MDcxOEl3MjhRazlicXRtZFZyWTNQalJRZEVXMUFPd0tVQ2FlUVZnaHQzM1VqOEoK",
+      "endpoints": [
+        "https://github.com/pomoudoro/onz/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

@@ -57,6 +57,7 @@ struct Args {
     int duration_seconds = 0;
     uint64_t seed = 0;
     bool json = false;
+    std::string stop_event;  // evento nomeado (hub) que solicita parada graciosa
 };
 
 void print_banner() {
@@ -85,6 +86,7 @@ void print_usage() {
     log_line("  --duration <seg>    (--dry-run/--run) duracao da sessao; default: ate Ctrl+C");
     log_line("  --seed <n>          seed da sessao (default: aleatoria por sessao)");
     log_line("  --soak <segundos>   no --verify, mantem leitura estavel por N segundos (passo 7)");
+    log_line("  --stop-event <nome> evento Win32 que encerra --run com release de botoes (usado pelo hub)");
     log_line("  --json              (--verify/--stats) imprime o resultado tambem em JSON");
     log_line("");
     log_line("Contrato: PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION + ReadProcessMemory. Sem escrita.");
@@ -135,6 +137,8 @@ bool parse_args(int argc, wchar_t** argv, Args& args, std::string& err) {
                 return false;
             }
             args.seed = v;
+        } else if (arg == "--stop-event" && i + 1 < argc) {
+            args.stop_event = narrow(argv[++i]);
         } else if (arg == "--json") {
             args.json = true;
         } else {
@@ -425,7 +429,7 @@ int cmd_version(const Args& args) {
         const auto build_dir = find_latest_build_dir(root, err);
         BuildMeta meta;
         if (!build_dir.empty() && load_build_meta(build_dir, meta, err)) {
-            log_line(fmt("target: CS2 build %d (Patch %s, %s) — GPL-3.0 — escopo v0.1: 100%% mira", meta.build,
+            log_line(fmt("target: CS2 build %d (Patch %s, %s) - GPL-3.0 - escopo v0.2: mira + RCS/scope/triggerbot + hub", meta.build,
                          meta.patch_version.c_str(), meta.version_date.c_str()));
         } else {
             log_line(fmt("target: offsets nao carregados (%s)", err.c_str()));
@@ -556,6 +560,17 @@ int cmd_run(const Args& args, bool live) {
 
     SetConsoleCtrlHandler(console_ctrl_handler, TRUE);
     timeBeginPeriod(1);
+    HANDLE stop_event = nullptr;
+    if (!args.stop_event.empty()) {
+        stop_event = OpenEventW(SYNCHRONIZE, FALSE, widen(args.stop_event).c_str());
+        if (!stop_event) {
+            log_warn(fmt("aviso ........ evento de parada nao encontrado: %s", args.stop_event.c_str()));
+        }
+    }
+    auto stop_requested = [&]() {
+        return g_stop.load() ||
+               (stop_event != nullptr && WaitForSingleObject(stop_event, 0) == WAIT_OBJECT_0);
+    };
     const ULONGLONG wall_start = GetTickCount64();
     const ULONGLONG deadline = args.duration_seconds > 0
                                    ? wall_start + static_cast<ULONGLONG>(args.duration_seconds) * 1000ULL
@@ -567,7 +582,8 @@ int cmd_run(const Args& args, bool live) {
         log_info(fmt("aguardando ... signOnState=%d (precisa >= %d/em partida)", state, kSignOnStateFull));
         const ULONGLONG wait_start = GetTickCount64();
         const ULONGLONG wait_limit = deadline != 0 ? deadline : wait_start + 10000ULL;
-        while (!g_stop.load() && (deadline == 0 || GetTickCount64() < deadline) && check_process_alive(a.process)) {
+        while (!stop_requested() && (deadline == 0 || GetTickCount64() < deadline) &&
+               check_process_alive(a.process)) {
             state = read_sign_on_state(reader, off, engine2);
             if (state >= kSignOnStateFull) break;
             if (GetTickCount64() >= wait_limit) break;
@@ -575,7 +591,9 @@ int cmd_run(const Args& args, bool live) {
         }
     }
     if (state < kSignOnStateFull) {
+        if (stop_event) CloseHandle(stop_event);
         timeEndPeriod(1);
+        SetConsoleCtrlHandler(console_ctrl_handler, FALSE);
         log_error(fmt("ERRO: fora de partida (signOnState=%d); entre em partida para %s", state, mode.c_str()));
         return 1;
     }
@@ -619,7 +637,7 @@ int cmd_run(const Args& args, bool live) {
     };
 
     try {
-        while (!g_stop.load()) {
+        while (!stop_requested()) {
             const ULONGLONG now = GetTickCount64();
             if (deadline != 0 && now >= deadline) break;
             if (!check_process_alive(a.process)) {
@@ -918,7 +936,14 @@ int cmd_run(const Args& args, bool live) {
         log_error("ERRO: excecao desconhecida no loop");
         loop_error = true;
     }
+    if (live) {
+        if (stop_event != nullptr && WaitForSingleObject(stop_event, 0) == WAIT_OBJECT_0) {
+            log_info("parada ........ solicitada pelo hub; soltando botoes");
+        }
+        release_buttons(GetTickCount64());
+    }
     (void)mouse.release_all();
+    if (stop_event) CloseHandle(stop_event);
     timeEndPeriod(1);
     SetConsoleCtrlHandler(console_ctrl_handler, FALSE);
 

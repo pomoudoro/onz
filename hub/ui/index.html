@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ONZ / CS2</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <div class="mark" aria-hidden="true">
+          <span class="ring"></span>
+          <span class="zline"></span>
+          <span class="dot"></span>
+        </div>
+        <div>
+          <div class="wordmark">ONZ <span class="slash">/</span> CS2</div>
+          <div class="tagline">de primeira.</div>
+        </div>
+      </div>
+      <div class="head-right">
+        <span class="pill" id="pill-build">build —</span>
+        <span class="pill" id="pill-cs2">CS2 —</span>
+        <span class="version" id="hub-version">hub v—</span>
+      </div>
+    </header>
+
+    <div class="layout">
+      <main class="steps">
+        <section class="card step" id="step-install">
+          <div class="step-head">
+            <span class="step-num">01</span>
+            <div>
+              <h2>Instalação</h2>
+              <p>Componentes do pacote ONZ no diretório atual.</p>
+            </div>
+            <span class="badge" data-badge="install">—</span>
+          </div>
+          <div class="kv">
+            <div><span>onz-core</span><b id="core-path">—</b></div>
+            <div><span>onz-panel</span><b id="panel-path">—</b></div>
+            <div><span>raiz</span><b id="root-path">—</b></div>
+          </div>
+          <div class="actions">
+            <button class="btn ghost" data-action="open-root">Abrir pasta</button>
+          </div>
+        </section>
+
+        <section class="card step" id="step-build">
+          <div class="step-head">
+            <span class="step-num">02</span>
+            <div>
+              <h2>Build &amp; offsets</h2>
+              <p>Gate em duas pontas: hashes em disco + dwBuildNumber/signOnState em runtime.</p>
+            </div>
+            <span class="badge" data-badge="build">—</span>
+          </div>
+          <div class="kv">
+            <div><span>build alvo</span><b id="build-target">27459479</b></div>
+            <div><span>patch</span><b id="build-patch">—</b></div>
+            <div><span>dwBuildNumber</span><b id="build-dw">—</b></div>
+            <div><span>offsets</span><b id="offsets-count">—</b></div>
+          </div>
+          <div class="actions">
+            <button class="btn" data-action="check-build">Checar build</button>
+            <button class="btn ghost" data-action="sync-offsets">Sincronizar offsets</button>
+          </div>
+          <details class="advanced">
+            <summary>Feed assinado de offsets (opcional)</summary>
+            <input id="feed-url" type="url" spellcheck="false" placeholder="https://.../offsets-manifest.json — vazio usa os offsets incluídos">
+          </details>
+        </section>
+
+        <section class="card step" id="step-cs2">
+          <div class="step-head">
+            <span class="step-num">03</span>
+            <div>
+              <h2>CS2</h2>
+              <p>Abra o jogo e entre em um mapa de treino com bots.</p>
+            </div>
+            <span class="badge" data-badge="cs2">—</span>
+          </div>
+          <div class="kv">
+            <div><span>processo</span><b id="cs2-status">—</b></div>
+            <div><span>pids</span><b id="cs2-pids">—</b></div>
+          </div>
+          <div class="actions">
+            <button class="btn" data-action="launch-cs2">Iniciar CS2</button>
+          </div>
+        </section>
+
+        <section class="card step" id="step-attach">
+          <div class="step-head">
+            <span class="step-num">04</span>
+            <div>
+              <h2>Anexar</h2>
+              <p>Core read-only + overlay ESP. Os botões são soltos ao desanexar/sair.</p>
+            </div>
+            <span class="badge" data-badge="attach">—</span>
+          </div>
+          <div class="kv">
+            <div><span>onz-core</span><b id="core-status">—</b></div>
+            <div><span>onz-panel</span><b id="panel-status">—</b></div>
+            <div><span>config</span><b id="config-status">—</b></div>
+          </div>
+          <div class="actions">
+            <button class="btn accent" data-action="play" id="btn-play">Jogar agora</button>
+            <button class="btn danger" data-action="detach">Desanexar</button>
+          </div>
+        </section>
+
+        <section class="card step" id="step-update">
+          <div class="step-head">
+            <span class="step-num">05</span>
+            <div>
+              <h2>Atualizações</h2>
+              <p>Updater Tauri 2 assinado (minisign/Ed25519) via GitHub Releases.</p>
+            </div>
+            <span class="badge" data-badge="update">—</span>
+          </div>
+          <div class="kv">
+            <div><span>versão atual</span><b id="update-current">—</b></div>
+            <div><span>canal</span><b>GitHub Releases · latest.json</b></div>
+          </div>
+          <div class="actions">
+            <button class="btn ghost" data-action="check-update">Verificar atualização</button>
+            <button class="btn accent" data-action="install-update" id="btn-install-update" hidden>Instalar atualização</button>
+          </div>
+        </section>
+      </main>
+
+      <aside class="side">
+        <section class="card terminal">
+          <div class="term-head">
+            <span>ATIVIDADE</span>
+            <span class="term-dot"></span>
+          </div>
+          <div id="activity" class="term-body" aria-live="polite"></div>
+        </section>
+        <section class="card shortcuts">
+          <h3>Acesso rápido</h3>
+          <button class="linkbtn" data-action="open-config">Abrir pasta do config</button>
+          <button class="linkbtn" data-action="open-offsets">Abrir pasta de offsets</button>
+          <button class="linkbtn" data-action="open-logs">Abrir logs</button>
+        </section>
+        <section class="card contract">
+          <h3>Contrato B1</h3>
+          <p>Leitura externa <b>PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION</b> + <b>ReadProcessMemory</b>. Sem escrita em memória, sem injeção, sem hook, sem driver.</p>
+          <p>Mira por mouse relativo com humanizer; RCS/scope/triggerbot pelo mesmo contrato. GPL-3.0.</p>
+        </section>
+      </aside>
+    </div>
+
+    <footer class="foot">
+      <span>ONZ / CS2 · onz-hub · de primeira.</span>
+      <span>read-only · GPL-3.0 · build 27459479</span>
+    </footer>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
