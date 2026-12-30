@@ -66,9 +66,10 @@ const char* kWeaponKeys[kWeaponProfileCount] = {"ak", "m4", "awp", "ssg", "pisto
 
 Config make_default_config() {
     Config c;
-    c.version = 1;
+    c.version = 2;
     c.aim.enabled = true;
     c.aim.tick_hz = 125.0f;
+    c.aim.lead_ms = 20.0f;
     c.aim.target.fov_deg = 8.0f;
     c.aim.target.bone = kBoneHead;
     c.aim.target.mode = TargetMode::Crosshair;
@@ -84,22 +85,23 @@ Config make_default_config() {
 
     c.humanizer.seed = 0;
     c.humanizer.lost_grace_ms = 150.0f;
-    c.humanizer.correction_gain = 0.5f;
+    c.humanizer.correction_gain = 0.55f;
     c.humanizer.base = default_params();
     const HumanParams base = c.humanizer.base;
 
-    // Perfil por arma: ajustes finos em cima dos defaults do plano
-    // (reacao 180 ms em [150,300], ease 4, jitter 0.5, overshoot 2%, stop 0.4, miss 3%).
+    // Perfil por arma (humanizer v2 / precisao): reacao 150-300 ms, ease
+    // ease-out, jitter inicial que decai ate zero, overshoot %, stop radius
+    // apertado, miss 0% (mira converge no ponto real).
     HumanParams ak = base;
-    set_reaction(ak, 180.0f, 4.0f, 0.50f, 2.0f, 0.40f, 3.0f);
+    set_reaction(ak, 180.0f, 4.0f, 0.35f, 2.0f, 0.12f, 0.0f);
     HumanParams m4 = base;
-    set_reaction(m4, 175.0f, 4.2f, 0.45f, 2.0f, 0.40f, 3.0f);
+    set_reaction(m4, 175.0f, 4.2f, 0.32f, 2.0f, 0.12f, 0.0f);
     HumanParams awp = base;
-    set_reaction(awp, 230.0f, 5.0f, 0.25f, 1.5f, 0.30f, 2.5f, 16.0f, 65.0f);
+    set_reaction(awp, 230.0f, 5.0f, 0.18f, 1.5f, 0.10f, 0.0f, 16.0f, 65.0f);
     HumanParams ssg = base;
-    set_reaction(ssg, 210.0f, 4.5f, 0.30f, 1.5f, 0.32f, 2.5f, 15.0f, 62.0f);
+    set_reaction(ssg, 210.0f, 4.5f, 0.20f, 1.5f, 0.10f, 0.0f, 15.0f, 62.0f);
     HumanParams pistol = base;
-    set_reaction(pistol, 165.0f, 3.5f, 0.55f, 2.5f, 0.45f, 3.5f, 12.0f, 55.0f);
+    set_reaction(pistol, 165.0f, 3.5f, 0.40f, 2.5f, 0.15f, 0.0f, 12.0f, 55.0f);
     c.humanizer.per_weapon = {ak, m4, awp, ssg, pistol};
     c.stats.dir = "stats";
     return c;
@@ -240,12 +242,13 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
         return false;
     }
     try {
-        Config c = make_default_config();
-        c.version = j.value("version", c.version);
+        Config c = make_default_config();  // v2
+        const int src_version = j.value("version", 1);
         if (j.contains("aim") && j["aim"].is_object()) {
             const auto& a = j["aim"];
             c.aim.enabled = a.value("enabled", c.aim.enabled);
             c.aim.tick_hz = a.value("tick_hz", c.aim.tick_hz);
+            c.aim.lead_ms = a.value("lead_ms", c.aim.lead_ms);
             if (a.contains("fov_deg")) c.aim.target.fov_deg = a["fov_deg"].get<float>();
             if (a.contains("bone")) {
                 bool ok = false;
@@ -277,7 +280,9 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
             c.mouse.calibrated_at = m.value("calibrated_at", c.mouse.calibrated_at);
             c.mouse.calibration_build = m.value("calibration_build", c.mouse.calibration_build);
         }
-        if (j.contains("humanizer") && j["humanizer"].is_object()) {
+        // Config v1 -> v2: o bloco humanizer v1 (jitter 0.5, stop 0.4, miss 3%)
+        // e descartado; os perfis novos (precisao) vem dos defaults v2.
+        if (src_version >= 2 && j.contains("humanizer") && j["humanizer"].is_object()) {
             const auto& h = j["humanizer"];
             c.humanizer.seed = h.value("seed", static_cast<uint64_t>(0));
             c.humanizer.lost_grace_ms = h.value("lost_grace_ms", c.humanizer.lost_grace_ms);
@@ -307,6 +312,8 @@ bool load_config(const std::filesystem::path& path, Config& out, std::string& er
         }
         if (c.aim.tick_hz < 10.0f) c.aim.tick_hz = 10.0f;
         if (c.aim.tick_hz > 500.0f) c.aim.tick_hz = 500.0f;
+        if (c.aim.lead_ms < 0.0f) c.aim.lead_ms = 0.0f;
+        if (c.aim.lead_ms > 150.0f) c.aim.lead_ms = 150.0f;
         if (c.aim.target.fov_deg < 0.5f) c.aim.target.fov_deg = 0.5f;
         if (c.aim.target.fov_deg > 90.0f) c.aim.target.fov_deg = 90.0f;
         if (c.aim.target.bone != kBoneHead && c.aim.target.bone != kBoneNeck && c.aim.target.bone != kBoneChest) {
@@ -328,6 +335,7 @@ bool save_config(const std::filesystem::path& path, const Config& cfg, std::stri
         j["version"] = cfg.version;
         j["aim"] = {{"enabled", cfg.aim.enabled},
                     {"tick_hz", cfg.aim.tick_hz},
+                    {"lead_ms", cfg.aim.lead_ms},
                     {"fov_deg", cfg.aim.target.fov_deg},
                     {"bone", bone_name(cfg.aim.target.bone)},
                     {"target", target_mode_name(cfg.aim.target.mode)},

@@ -60,6 +60,46 @@ bool read_view_angles(const IMemoryReader& reader, const Offsets& offsets, uintp
     return true;
 }
 
+void TargetLead::reset() noexcept {
+    entity_index_ = -1;
+    have_ = false;
+    vyaw_ = 0.0f;
+    vpitch_ = 0.0f;
+    last_ms_ = 0;
+}
+
+QAngle TargetLead::predict(int entity_index, const QAngle& desired, uint64_t now_ms, float lead_ms) {
+    if (entity_index != entity_index_ || !have_ || now_ms <= last_ms_) {
+        entity_index_ = entity_index;
+        have_ = true;
+        last_ = desired;
+        last_ms_ = now_ms;
+        vyaw_ = 0.0f;
+        vpitch_ = 0.0f;
+        return desired;
+    }
+    const float dt = static_cast<float>(now_ms - last_ms_) / 1000.0f;
+    last_ms_ = now_ms;
+    // Intervalos grandes (perda/troca de alvo) nao alimentam a velocidade.
+    if (dt > 0.0f && dt <= 0.12f) {
+        constexpr float kMaxSpeedDegS = 360.0f;
+        constexpr float kAlpha = 0.35f;
+        const float inst_yaw = clampf(angle_delta(desired.yaw, last_.yaw) / dt, -kMaxSpeedDegS, kMaxSpeedDegS);
+        const float inst_pitch = clampf((desired.pitch - last_.pitch) / dt, -kMaxSpeedDegS, kMaxSpeedDegS);
+        vyaw_ += (inst_yaw - vyaw_) * kAlpha;
+        vpitch_ += (inst_pitch - vpitch_) * kAlpha;
+    }
+    last_ = desired;
+
+    QAngle out = desired;
+    const float lead_s = clampf(lead_ms, 0.0f, 150.0f) / 1000.0f;
+    if (lead_s > 0.0f) {
+        out.yaw = normalize_yaw(desired.yaw + vyaw_ * lead_s);
+        out.pitch = clampf(desired.pitch + vpitch_ * lead_s, -89.0f, 89.0f);
+    }
+    return out;
+}
+
 bool TargetSelector::build_candidate(const PawnEntity& p, const PawnEntity& local, const EntityReader& reader,
                                      const QAngle& view_angles, const std::array<float, 16>& view_matrix,
                                      int width, int height, const TargetConfig& cfg, TargetCandidate& out) const {

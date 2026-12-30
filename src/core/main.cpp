@@ -513,6 +513,7 @@ int cmd_run(const Args& args, bool live) {
     uint64_t seed = args.seed != 0 ? args.seed : cfg.humanizer.seed;
     Humanizer human(cfg.humanizer, seed);
     TargetSelector selector;
+    TargetLead lead;
     MouseAccumulator acc;
     SendInputMouse mouse;
 
@@ -530,10 +531,10 @@ int cmd_run(const Args& args, bool live) {
     report.counts_per_degree_x = sens.counts_per_degree_x;
     report.counts_per_degree_y = sens.counts_per_degree_y;
 
-    log_info(fmt("sessao ....... modo=%s seed=%llu fov=%.1fdeg osso=%s selecao=%s tick=%.0fHz cpd=(%.3f,%.3f) %s",
+    log_info(fmt("sessao ....... modo=%s seed=%llu fov=%.1fdeg osso=%s selecao=%s tick=%.0fHz lead=%.0fms cpd=(%.3f,%.3f) %s",
                  mode.c_str(), static_cast<unsigned long long>(report.seed), tcfg.fov_deg, bone_name(tcfg.bone),
-                 target_mode_name(tcfg.mode), cfg.aim.tick_hz, sens.counts_per_degree_x, sens.counts_per_degree_y,
-                 cfg.mouse.calibrated ? "[calibrado]" : "[teorico: sens *.022]"));
+                 target_mode_name(tcfg.mode), cfg.aim.tick_hz, cfg.aim.lead_ms, sens.counts_per_degree_x,
+                 sens.counts_per_degree_y, cfg.mouse.calibrated ? "[calibrado]" : "[teorico: sens *.022]"));
     if (live) {
         log_info("aviso ........ loop ao vivo: SendInput relativo so com a janela do CS2 em foco; Ctrl+C encerra.");
     }
@@ -678,8 +679,10 @@ int cmd_run(const Args& args, bool live) {
                                      view.stuck ? "[histerese]" : ""));
                     }
                 } else {
+                    const QAngle aim_goal =
+                        lead.predict(view.target.entity_index, view.target.desired, now, cfg.aim.lead_ms);
                     const HumanStep step = human.tick(now, view.target.entity_index, view_angles,
-                                                      view.target.desired, true, view.target.fov_deg);
+                                                      view.target.desired, aim_goal, true, view.target.fov_deg);
                     if (step.just_acquired) {
                         const auto& cur = human.current();
                         if (now - last_log >= 100 || step.just_acquired) {
@@ -729,7 +732,9 @@ int cmd_run(const Args& args, bool live) {
                         log_info("[dry-run] sem alvo no FOV");
                     }
                 } else {
-                    const HumanStep step = human.tick(now, -1, view_angles, view_angles, false, 0.0f);
+                    lead.reset();
+                    const HumanStep step =
+                        human.tick(now, -1, view_angles, view_angles, view_angles, false, 0.0f);
                     if (step.just_ended) {
                         log_info("fim .......... engajamento encerrado (alvo saiu do FOV/morreu)");
                     }

@@ -12,6 +12,7 @@ namespace onz {
 struct AimSettings {
     bool enabled = true;
     float tick_hz = 125.0f;
+    float lead_ms = 20.0f;  // predicao de movimento do alvo (0 = desliga)
     TargetConfig target;
 };
 
@@ -31,7 +32,7 @@ struct StatsSettings {
 };
 
 struct Config {
-    int version = 1;
+    int version = 2;
     AimSettings aim;
     MouseSettings mouse;
     HumanizerConfig humanizer;

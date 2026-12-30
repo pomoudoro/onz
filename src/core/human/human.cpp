@@ -99,7 +99,7 @@ void Humanizer::begin_engagement(uint64_t now_ms, int target_id, const QAngle& d
     current_.entity_index = target_id;
     current_.weapon_class = static_cast<int>(weapon_);
     current_.start_ms = now_ms;
-    current_.stop_radius_deg = std::max(0.05f, params_.stop_radius_deg);
+    current_.stop_radius_deg = std::max(0.03f, params_.stop_radius_deg);
     current_.jitter_deg = std::max(0.0f, params_.jitter_deg);
     current_.overshoot_pct = std::max(0.0f, params_.overshoot_pct);
     current_.fov_at_acquire_deg = fov_deg;
@@ -177,7 +177,7 @@ std::vector<EngagementRecord> Humanizer::take_finished() {
 }
 
 HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle& current, const QAngle& desired_true,
-                          bool target_valid, float fov_deg) {
+                          const QAngle& desired_aim, bool target_valid, float fov_deg) {
     HumanStep step;
     step.phase = phase_;
     step.miss = current_.miss;
@@ -208,7 +208,7 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
             finalize(now_ms, !was_settled);
             step.just_ended = true;
         }
-        begin_engagement(now_ms, target_entity_index, desired_true, fov_deg);
+        begin_engagement(now_ms, target_entity_index, desired_aim, fov_deg);
         step.just_acquired = true;
         step.reacting = true;
         step.miss = current_.miss;
@@ -216,20 +216,26 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
         return step;
     }
 
-    const float stop = std::max(0.05f, params_.stop_radius_deg);
-    const float tremor_sigma = std::max(0.0f, params_.jitter_deg) * 0.08f;
+    const float stop = std::max(0.03f, params_.stop_radius_deg);
+    // Tracking fino no estado Locked: micro-correcoes continuas contra o
+    // ponto real (sem jitter), abaixo do stop radius.
+    const float deadband = std::max(0.015f, stop * 0.45f);
+    const float gain = clampf(cfg_.correction_gain > 0.0f ? cfg_.correction_gain : 0.55f, 0.05f, 0.9f);
+    const float tremor_sigma = std::max(0.0f, params_.jitter_deg) * 0.04f;
 
-    auto goal_for = [&]() {
+    // jitter_scale=1 no inicio do movimento (humano); 0 na correcao/lock
+    // para a mira convergir exatamente no ponto desejado (head do alvo).
+    auto goal_for = [&](float jitter_scale) {
         QAngle g;
-        g.pitch = desired_true.pitch + bias_pitch_ + jitter_pitch_;
-        g.yaw = desired_true.yaw + bias_yaw_ + jitter_yaw_;
+        g.pitch = desired_aim.pitch + bias_pitch_ + jitter_pitch_ * jitter_scale;
+        g.yaw = normalize_yaw(desired_aim.yaw + bias_yaw_ + jitter_yaw_ * jitter_scale);
         g.roll = 0.0f;
         return g;
     };
 
     switch (phase_) {
         case HumanPhase::Idle:
-            begin_engagement(now_ms, target_entity_index, desired_true, fov_deg);
+            begin_engagement(now_ms, target_entity_index, desired_aim, fov_deg);
             step.just_acquired = true;
             step.reacting = true;
             step.miss = current_.miss;
@@ -243,7 +249,7 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
             current_.react_done_ms = now_ms;
             current_.reaction_ms = elapsed;
             start_angles_ = current;
-            goal_ = goal_for();
+            goal_ = goal_for(1.0f);
             initial_err_yaw_ = angle_delta(goal_.yaw, start_angles_.yaw);
             initial_err_pitch_ = goal_.pitch - start_angles_.pitch;
             initial_error_deg_ = std::sqrt(initial_err_yaw_ * initial_err_yaw_ +
@@ -254,14 +260,19 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
             endpoint_.yaw = normalize_yaw(start_angles_.yaw + initial_err_yaw_ * over_mul);
             endpoint_.pitch = clampf(start_angles_.pitch + initial_err_pitch_ * over_mul, -89.0f, 89.0f);
 
-            if (initial_error_deg_ <= stop) {
-                // Ja esta dentro do stop radius: trava direto.
+            // Trava direto so se ja esta dentro do stop tanto no ponto com
+            // jitter quanto no ponto real (sem jitter).
+            const QAngle true_goal = goal_for(0.0f);
+            const float true_err = std::sqrt(
+                std::pow(angle_delta(true_goal.yaw, current.yaw), 2.0f) +
+                std::pow(true_goal.pitch - current.pitch, 2.0f));
+            if (initial_error_deg_ <= stop && true_err <= stop) {
                 phase_ = HumanPhase::Locked;
                 current_.settled = true;
                 current_.settle_ms = now_ms;
                 current_.acquire_ms = static_cast<float>(now_ms - current_.start_ms);
                 current_.final_error_deg = angle_error_deg(current, desired_true);
-                current_.final_goal_error_deg = initial_error_deg_;
+                current_.final_goal_error_deg = true_err;
                 current_.locked = true;
                 step.just_settled = true;
                 step.locked = true;
@@ -312,10 +323,11 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
         }
 
         case HumanPhase::Correcting: {
-            goal_ = goal_for();
+            goal_ = goal_for(0.0f);
             const float err_yaw = angle_delta(goal_.yaw, current.yaw);
             const float err_pitch = goal_.pitch - current.pitch;
             const float dist = std::sqrt(err_yaw * err_yaw + err_pitch * err_pitch);
+            current_.final_goal_error_deg = dist;
             if (dist <= stop) {
                 phase_ = HumanPhase::Locked;
                 current_.final_error_deg = angle_error_deg(current, desired_true);
@@ -325,7 +337,6 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
                     current_.settled = true;
                     current_.settle_ms = now_ms;
                     current_.acquire_ms = static_cast<float>(now_ms - current_.start_ms);
-                    current_.final_goal_error_deg = dist;
                     step.just_settled = true;
                 }
                 current_.locked = true;
@@ -333,15 +344,8 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
                 step.phase = phase_;
                 break;
             }
-            float gain = cfg_.correction_gain > 0.0f ? cfg_.correction_gain : 0.5f;
-            if (dist < stop * 4.0f) gain *= 0.7f;
-            gain = clampf(gain, 0.05f, 0.9f);
             float dy = err_yaw * gain;
             float dp = err_pitch * gain;
-            if (tremor_sigma > 0.0f) {
-                dy += next_normal(0.0f, tremor_sigma);
-                dp += next_normal(0.0f, tremor_sigma);
-            }
             step.move = true;
             step.dyaw = dy;
             step.dpitch = dp;
@@ -351,17 +355,24 @@ HumanStep Humanizer::tick(uint64_t now_ms, int target_entity_index, const QAngle
         }
 
         case HumanPhase::Locked: {
-            step.locked = true;
-            goal_ = goal_for();
+            goal_ = goal_for(0.0f);
             const float err_yaw = angle_delta(goal_.yaw, current.yaw);
             const float err_pitch = goal_.pitch - current.pitch;
             const float dist = std::sqrt(err_yaw * err_yaw + err_pitch * err_pitch);
             current_.final_error_deg = angle_error_deg(current, desired_true);
             current_.final_goal_error_deg = dist;
-            if (dist > stop * 2.0f) {
-                // Alvo andou ou o jogador mexeu o mouse: volta a corrigir.
+            if (dist > stop) {
+                // Saiu da tolerancia: volta a corrigir e ja aplica o passo
+                // neste tick (sem perder um frame).
                 phase_ = HumanPhase::Correcting;
-                step.locked = false;
+                step.move = true;
+                step.dyaw = err_yaw * gain;
+                step.dpitch = err_pitch * gain;
+            } else if (dist > deadband) {
+                // Tracking fino: mantem a mira colada no ponto real.
+                step.move = true;
+                step.dyaw = err_yaw * gain;
+                step.dpitch = err_pitch * gain;
             }
             break;
         }

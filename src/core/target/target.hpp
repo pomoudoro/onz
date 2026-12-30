@@ -71,6 +71,23 @@ bool world_to_screen(const std::array<float, 16>& m, int width, int height, cons
 // Le os angulos de visao atuais de dwViewAngles (pitch, yaw, roll) sem escrever.
 bool read_view_angles(const IMemoryReader& reader, const Offsets& offsets, uintptr_t client_base, QAngle& out);
 
+// Lead de movimento do alvo: estima a velocidade angular (yaw/pitch em
+// graus/s) do ponto de mira entre ticks de leitura com suavizacao EMA e
+// adianta o ponto por lead_ms. Alvo parado nao desloca (v ~ 0).
+class TargetLead {
+public:
+    QAngle predict(int entity_index, const QAngle& desired, uint64_t now_ms, float lead_ms);
+    void reset() noexcept;
+
+private:
+    int entity_index_ = -1;
+    bool have_ = false;
+    QAngle last_{};
+    uint64_t last_ms_ = 0;
+    float vyaw_ = 0.0f;
+    float vpitch_ = 0.0f;
+};
+
 // Selecao de alvo com histerese por entidade. O lock vive no objeto.
 class TargetSelector {
 public:

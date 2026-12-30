@@ -29,10 +29,14 @@ struct HumanParams {
     float reaction_min_ms = 150.0f;
     float reaction_max_ms = 300.0f;
     float ease = 4.0f;
-    float jitter_deg = 0.5f;
+    // Jitter inicial do ponto de mira (disco uniforme). No humanizer v2 ele
+    // decai ate zero durante a correcao: a mira converge para o ponto real.
+    float jitter_deg = 0.35f;
     float overshoot_pct = 2.0f;
-    float stop_radius_deg = 0.4f;
-    float miss_pct = 3.0f;
+    // Tolerancia de travamento (graus). Quanto menor, mais preciso o lock.
+    float stop_radius_deg = 0.12f;
+    // Deslocamento artificial de "miss" por engajamento (0 = mira precisa).
+    float miss_pct = 0.0f;
     float move_time_base_ms = 60.0f;
     float move_time_per_deg_ms = 14.0f;
     float move_time_min_ms = 70.0f;
@@ -44,7 +48,7 @@ struct HumanizerConfig {
     std::array<HumanParams, kWeaponProfileCount> per_weapon{};
     uint64_t seed = 0;  // 0 = seed aleatoria por sessao
     float lost_grace_ms = 150.0f;
-    float correction_gain = 0.5f;
+    float correction_gain = 0.55f;
 
     HumanParams params_for(WeaponClass w) const;
 };
@@ -95,10 +99,12 @@ struct HumanStep {
     HumanPhase phase = HumanPhase::Idle;
 };
 
-// Humanizer v1: reacao 150-300 ms (default 180), ease 4 (ease-out), jitter
-// 0.5 grau, overshoot 2% + correcao, stop radius 0.4 grau, miss 3%, perfil
-// por arma, seed por sessao. Trabalha em graus; quem converte em counts e o
-// modulo aim.
+// Humanizer v2 (precisao): reacao 150-300 ms (default 180), ease 4
+// (ease-out), jitter inicial que decai ate zero, overshoot 2% + correcao,
+// stop radius ~0.12 grau, miss 0%, perfil por arma, seed por sessao.
+// Correcao proporcional continua e tracking fino no estado Locked mantem a
+// mira no ponto real (inclusive com lead de movimento). Trabalha em graus;
+// quem converte em counts e o modulo aim.
 class Humanizer {
 public:
     explicit Humanizer(const HumanizerConfig& cfg, uint64_t seed_override = 0);
@@ -107,8 +113,10 @@ public:
     void set_weapon(WeaponClass w) noexcept { weapon_ = w; }
     WeaponClass weapon() const noexcept { return weapon_; }
 
+    // desired_true = ponto real do alvo (cabeca/osso) para metricas de erro.
+    // desired_aim  = ponto desejado com lead de movimento (pode ser igual).
     HumanStep tick(uint64_t now_ms, int target_entity_index, const QAngle& current, const QAngle& desired_true,
-                   bool target_valid, float fov_deg);
+                   const QAngle& desired_aim, bool target_valid, float fov_deg);
 
     void finish(uint64_t now_ms);
 
