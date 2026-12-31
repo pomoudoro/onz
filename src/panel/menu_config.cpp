@@ -33,6 +33,37 @@ const char* mode_items(int i) {
 
 }  // namespace
 
+bool apply_editor_config(PanelUi& ui, PanelIpc& ipc) {
+    if (!ui.editor_loaded || !ui.editor_cfg.is_object()) {
+        ui.editor_note = "config nao carregada";
+        ui.editor_note_ok = false;
+        return false;
+    }
+    KeyBindings kb;
+    std::string kerr;
+    const json& keys = uih::sec_obj(ui.editor_cfg, "keys");
+    if (!parse_key_bindings(uih::gets(keys, "aim", ""), uih::gets(keys, "aim_mode", "hold"),
+                            uih::gets(keys, "triggerbot", ""), uih::gets(keys, "triggerbot_mode", "hold"),
+                            uih::gets(keys, "panic", ""), kb, kerr)) {
+        ui.editor_note = "keybinds invalidas: " + (kerr.empty() ? std::string("config nao carregada") : kerr);
+        ui.editor_note_ok = false;
+        return false;
+    }
+    Config tmp;
+    std::string cerr;
+    if (!config_from_json(ui.editor_cfg, tmp, cerr)) {
+        ui.editor_note = cerr.empty() ? "config invalida" : cerr;
+        ui.editor_note_ok = false;
+        return false;
+    }
+    ui.pending_tag = "config";
+    ui.pending_seq = ipc.request("config", json{{"cmd", "set_config"}, {"config", ui.editor_cfg}});
+    ++ui.requests_sent;
+    ui.editor_note = "enviando config ao core...";
+    ui.editor_note_ok = true;
+    return true;
+}
+
 void draw_tab_config(PanelUi& ui, PanelIpc& ipc, const MenuContext& ctx) {
     json& cfg = ui.editor_cfg;
     bool& dirty = ui.editor_dirty;
@@ -56,30 +87,7 @@ void draw_tab_config(PanelUi& ui, PanelIpc& ipc, const MenuContext& ctx) {
     }
     ImGui::BeginDisabled(!can_apply || busy || !dirty);
     if (ImGui::Button("Aplicar e salvar (core)")) {
-        KeyBindings kb;
-        std::string kerr;
-        const json& keys = uih::sec_obj(cfg, "keys");
-        bool ok = ui.editor_loaded && parse_key_bindings(uih::gets(keys, "aim", ""), uih::gets(keys, "aim_mode", "hold"),
-                                                        uih::gets(keys, "triggerbot", ""),
-                                                        uih::gets(keys, "triggerbot_mode", "hold"),
-                                                        uih::gets(keys, "panic", ""), kb, kerr);
-        if (!ok) {
-            ui.editor_note = "keybinds invalidas: " + (kerr.empty() ? std::string("config nao carregada") : kerr);
-            ui.editor_note_ok = false;
-        } else {
-            Config tmp;
-            std::string cerr;
-            if (!config_from_json(cfg, tmp, cerr)) {
-                ui.editor_note = cerr.empty() ? "config invalida" : cerr;
-                ui.editor_note_ok = false;
-            } else {
-                ui.pending_tag = "config";
-                ui.pending_seq = ipc.request("config", json{{"cmd", "set_config"}, {"config", cfg}});
-                ++ui.requests_sent;
-                ui.editor_note = "enviando config ao core...";
-                ui.editor_note_ok = true;
-            }
-        }
+        (void)apply_editor_config(ui, ipc);
     }
     ImGui::EndDisabled();
     ImGui::SameLine();

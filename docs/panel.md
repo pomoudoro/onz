@@ -59,12 +59,20 @@ Teclas globais do painel: **Insert** ou **Ctrl+M** abre/fecha o menu (Ctrl+M cob
 As teclas de mira/triggerbot/panic continuam sendo lidas e aplicadas pelo core
 (`keys.*` no config), não pelo painel.
 
+No topo do menu, o toggle **DM: todos os lados (aim + ESP)** aplica de uma vez
+`aim.ignore_teammates=false`, `aim.visible_only=false` (via `set_config` no core,
+hot-swap + gravação em `local.json`) e `show_allies=true` no overlay. As
+preferências visuais e `stream_proof` são persistidas em `config/overlay.json`,
+carregadas ao iniciar (flags CLI sobrescrevem) e recarregadas
+em runtime quando o hub altera `show_allies`; na aba AIM, os checkboxes
+`ignore_teammates` e `visible_only` também aplicam na hora.
+
 ## Abas do menu (6)
 
 | Aba | Conteúdo |
 |---|---|
 | **AIM** | Mira (FOV, seleção de alvo, osso, histerese/margem, troca por distância/HP, ignorar aliados, somente visíveis + graça, distância máxima, mix de ossos, tick, lead), Humanizador base v5 (reação, ease, jitter, overshoot, stop radius, miss, tempos, tau, jitter de duração, arco, lock stop-only, graça de alvo perdido, override acumulado 2,5°/80 ms/pausa 300 ms, seed), Humanizador por arma (`ak/m4/awp/ssg/pistol/deagle` + copiar da base), RCS (força, cauda, armas), Scope (modo, zoom, cooldown, hold/release, manual), Triggerbot (enabled, delay, hold, cooldown, distância, hitchance, `defer_when_user_firing`) |
-| **VISUAL** | Stream-proof (F8), círculo de FOV, crosshair, caixas (estilo contorno/cantos/preenchida + cor personalizada), barra de HP, **armadura**, esqueleto, snaplines, textos, destaque do alvo, aliados, **ocultar dormant**, **distância máxima**, HUD, marca-d'água e legenda de cores. Preferências runtime-only (não vão para o config do core) |
+| **VISUAL** | Stream-proof (F8), círculo de FOV, crosshair, caixas (estilo contorno/cantos/preenchida + cor personalizada), barra de HP, **armadura**, esqueleto, snaplines, textos, destaque do alvo, aliados, **ocultar dormant**, **distância máxima**, HUD, marca-d'água e legenda de cores. Preferências salvas em `config/overlay.json` (não vão para o config do core; sobrevivem a reinícios do painel) |
 | **WORLD** | Dados reais de `C_CSGameRules` (freeze/round_time/game_phase/bomb target/planted/dropped/win), **C4** (`dwPlantedC4`: estado, site A/B, timer `m_flC4Blow - curtime`, defuse `m_flDefuseCountDown - curtime`, flags `cannot_be_defused`/`c4_activated`/`ten_sec_warning`/dormant, defuser), **granadas** (itens no chão e projéteis por `m_designerName`, live/detonate/bounces/thrower/smoke), **armas no chão** (`weapon_*` com `m_hOwnerEntity` inválido, label/def_index), origem em `m_vecAbsOrigin`, e sessão (fase/local/alvo). Lê do bloco `world` do IPC do core ou, sem ele, direto do CS2 (read-only). Toggles WORLD no overlay são runtime-only |
 | **CONFIG** | Editor sincronizado com o core (fonte de verdade quando conectado; fallback offline em leitura). **Aplicar e salvar (core)** valida keybinds (`parse_key_bindings`) e config (`config_from_json`) antes de enviar `set_config`; **Descartar alterações**; presets `casual/pro/streamer/rage` (`apply_preset`); **Resetar defaults (v5)** (`reset_config`); hotkeys (aim/triggerbot/panic + modos); mouse/sensibilidade (sensibilidade CS, `m_yaw`, `m_pitch`); stats dir; atalhos de sessão (Panic, Rearmar, Parar core) |
 | **AC** | Contrato read-only, gates reportados pelo core (disco/runtime/`dwNetworkGameClient`/em partida) com checks de disco/runtime, hardening S2.4 (resumo do scanner/auditoria), escopo B1 (roda só com build 27459479 e gates OK; não roda em FACEIT/GC 2.0) |

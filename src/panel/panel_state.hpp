@@ -95,6 +95,78 @@ struct PanelUi {
     Toast toast;
 };
 
+// Preferencias do overlay (config/overlay.json): visual + stream-proof.
+// O hub tambem escreve show_allies nesse arquivo para o modo DM.
+inline nlohmann::json overlay_prefs_to_json(const PanelUi& ui) {
+    using nlohmann::json;
+    const VisualConfig& v = ui.vis;
+    json j = json::object();
+    j["show_allies"] = v.show_allies;
+    j["show_fov"] = v.show_fov;
+    j["show_crosshair"] = v.show_crosshair;
+    j["show_box"] = v.show_box;
+    j["show_hp_bar"] = v.show_hp_bar;
+    j["show_skeleton"] = v.show_skeleton;
+    j["show_snaplines"] = v.show_snaplines;
+    j["show_labels"] = v.show_labels;
+    j["show_target"] = v.show_target;
+    j["show_hud"] = v.show_hud;
+    j["show_watermark"] = v.show_watermark;
+    j["show_armor"] = v.show_armor;
+    j["skip_dormant"] = v.skip_dormant;
+    j["box_style"] = v.box_style;
+    j["box_custom_color"] = v.box_custom_color;
+    j["box_color"] = json::array({v.box_color[0], v.box_color[1], v.box_color[2]});
+    j["max_dist_m"] = v.max_dist_m;
+    j["show_c4"] = v.show_c4;
+    j["show_c4_timer_hud"] = v.show_c4_timer_hud;
+    j["show_grenades"] = v.show_grenades;
+    j["show_ground_weapons"] = v.show_ground_weapons;
+    j["stream_proof"] = ui.stream_proof;
+    return j;
+}
+
+inline void overlay_prefs_from_json(const nlohmann::json& j, PanelUi& ui) {
+    if (!j.is_object()) return;
+    VisualConfig& v = ui.vis;
+    auto rb = [&](const char* k, bool& dst) {
+        if (j.contains(k) && j[k].is_boolean()) dst = j[k].get<bool>();
+    };
+    auto ri = [&](const char* k, int& dst) {
+        if (j.contains(k) && j[k].is_number_integer()) dst = j[k].get<int>();
+    };
+    auto rf = [&](const char* k, float& dst) {
+        if (j.contains(k) && j[k].is_number()) dst = j[k].get<float>();
+    };
+    rb("show_allies", v.show_allies);
+    rb("show_fov", v.show_fov);
+    rb("show_crosshair", v.show_crosshair);
+    rb("show_box", v.show_box);
+    rb("show_hp_bar", v.show_hp_bar);
+    rb("show_skeleton", v.show_skeleton);
+    rb("show_snaplines", v.show_snaplines);
+    rb("show_labels", v.show_labels);
+    rb("show_target", v.show_target);
+    rb("show_hud", v.show_hud);
+    rb("show_watermark", v.show_watermark);
+    rb("show_armor", v.show_armor);
+    rb("skip_dormant", v.skip_dormant);
+    ri("box_style", v.box_style);
+    rb("box_custom_color", v.box_custom_color);
+    if (j.contains("box_color") && j["box_color"].is_array() && j["box_color"].size() == 3 &&
+        j["box_color"][0].is_number() && j["box_color"][1].is_number() && j["box_color"][2].is_number()) {
+        v.box_color[0] = j["box_color"][0].get<float>();
+        v.box_color[1] = j["box_color"][1].get<float>();
+        v.box_color[2] = j["box_color"][2].get<float>();
+    }
+    rf("max_dist_m", v.max_dist_m);
+    rb("show_c4", v.show_c4);
+    rb("show_c4_timer_hud", v.show_c4_timer_hud);
+    rb("show_grenades", v.show_grenades);
+    rb("show_ground_weapons", v.show_ground_weapons);
+    rb("stream_proof", ui.stream_proof);
+}
+
 inline void push_toast(PanelUi& ui, double now_ms, bool ok, std::string text) {
     ui.toast.expire_ms = now_ms + 3500.0;
     ui.toast.ok = ok;

@@ -82,6 +82,11 @@ prova, override humano, segurança, visibilidade, ossos + log).
   Transições de estado (CS2 abriu, anexou, update apareceu) descartam o
   expandir/recolher manual anterior e reabrem/fecham sozinhas. **Atividade**
   segue sempre visível na coluna esquerda.
+- **Mata-mata (DM):** card no topo da aba Configuração com o toggle **Mata-mata
+  (DM): todos os lados**. Ele grava `aim.ignore_teammates=false` e
+  `aim.visible_only=false` em `config/local.json` e `show_allies` em
+  `config/overlay.json`; o core e o overlay ativos detectam as mudanças de
+  arquivo (~400 ms) e aplicam em runtime, sem desanexar/reanexar.
 - **Editor v5:** cards Mira (enabled, tick, lead, FOV, osso, alvo, histerese,
   `visible_only`, `visibility_grace_ms`, `max_distance_m`, `bone_mix`,
   `bone_mix_distance_bias`, ignore_teammates), Humanizer (base + perfis por arma,

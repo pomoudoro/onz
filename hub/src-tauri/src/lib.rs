@@ -58,6 +58,7 @@ struct ConfigSummary {
     aim_enabled: bool,
     fov_deg: f64,
     visible_only: bool,
+    ignore_teammates: bool,
     bone_mix: bool,
     aim_key: String,
     aim_mode: String,
@@ -90,6 +91,7 @@ struct HubState {
     panel_pid: Option<u32>,
     config: Option<ConfigSummary>,
     config_source: String,
+    overlay_show_allies: bool,
     last_session: Option<SessionSummary>,
     log_dir: String,
     target_build: u32,
@@ -436,6 +438,10 @@ fn config_summary_from_value(j: &serde_json::Value, path: &str) -> ConfigSummary
         aim_enabled: aim.and_then(|a| a.get("enabled")).and_then(|v| v.as_bool()).unwrap_or(true),
         fov_deg: aim.and_then(|a| a.get("fov_deg")).and_then(|v| v.as_f64()).unwrap_or(8.0),
         visible_only: aim.and_then(|a| a.get("visible_only")).and_then(|v| v.as_bool()).unwrap_or(true),
+        ignore_teammates: aim
+            .and_then(|a| a.get("ignore_teammates"))
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true),
         bone_mix: aim.and_then(|a| a.get("bone_mix")).and_then(|v| v.as_bool()).unwrap_or(true),
         aim_key: key_str("aim", "xbutton2"),
         aim_mode: key_str("aim_mode", "hold"),
@@ -827,6 +833,41 @@ fn write_local_config(root: &Path, config: &serde_json::Value) -> Result<(PathBu
     Ok((local, backup))
 }
 
+fn overlay_show_allies(root: &Path) -> bool {
+    let path = root.join("config").join("overlay.json");
+    fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .and_then(|j| j.get("show_allies").and_then(|v| v.as_bool()))
+        .unwrap_or(false)
+}
+
+fn write_overlay_allies(root: &Path, show_allies: bool) -> Result<(PathBuf, String), String> {
+    let dir = root.join("config");
+    fs::create_dir_all(&dir).map_err(|e| format!("mkdir {}: {e}", dir.display()))?;
+    let path = dir.join("overlay.json");
+    let mut j = fs::read_to_string(&path)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
+    if let Some(obj) = j.as_object_mut() {
+        obj.insert("show_allies".into(), serde_json::json!(show_allies));
+    }
+    let mut backup = String::new();
+    if path.is_file() {
+        let bak = dir.join("overlay.json.bak");
+        if fs::copy(&path, &bak).is_ok() {
+            backup = format!(" (backup: {})", bak.display());
+        }
+    }
+    let pretty = serde_json::to_string_pretty(&j).map_err(|e| format!("serialização overlay: {e}"))?;
+    let tmp = dir.join("overlay.json.tmp");
+    fs::write(&tmp, pretty).map_err(|e| format!("gravação {}: {e}", tmp.display()))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("gravação {}: {e}", path.display()))?;
+    Ok((path, backup))
+}
+
 fn merge_json(base: &serde_json::Value, over: &serde_json::Value) -> serde_json::Value {
     match (base, over) {
         (serde_json::Value::Object(b), serde_json::Value::Object(o)) => {
@@ -1074,6 +1115,7 @@ fn hub_state(app: AppHandle, state: State<'_, Mutex<HubRuntime>>) -> HubState {
         panel_pid,
         config: read_config_summary(&layout),
         config_source: config_source.to_string(),
+        overlay_show_allies: overlay_show_allies(&layout.root),
         last_session: read_session_summary(&layout.root),
         log_dir: log_dir().to_string_lossy().to_string(),
         target_build: TARGET_BUILD,
@@ -1094,6 +1136,22 @@ fn save_config(config: serde_json::Value) -> Result<ActionResult, String> {
     Ok(ActionResult {
         ok: true,
         message: format!("Config salvo em {}{}", path.display(), backup),
+        log: String::new(),
+    })
+}
+
+#[tauri::command]
+fn set_overlay_allies(show_allies: bool) -> Result<ActionResult, String> {
+    let layout = detect_layout();
+    let (path, backup) = write_overlay_allies(&layout.root, show_allies)?;
+    Ok(ActionResult {
+        ok: true,
+        message: format!(
+            "Overlay: aliados (ESP dois lados) {} em {}{}",
+            if show_allies { "ligados" } else { "desligados" },
+            path.display(),
+            backup
+        ),
         log: String::new(),
     })
 }
@@ -2096,6 +2154,7 @@ pub fn run() {
             hub_state,
             get_config,
             save_config,
+            set_overlay_allies,
             apply_preset,
             diagnostics,
             check_build,
@@ -2437,6 +2496,26 @@ mod tests {
         assert_eq!(bak["aim"]["fov_deg"], 5.5);
         cfg["aim"]["fov_deg"] = serde_json::json!(-1.0);
         assert!(write_local_config(&root, &cfg).is_err());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn overlay_allies_write_preserves_other_prefs() {
+        let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("onz-hub-overlay-test-{}-{nanos}", std::process::id()));
+        fs::create_dir_all(root.join("config")).unwrap();
+        let prefs = root.join("config").join("overlay.json");
+        fs::write(&prefs, r#"{"show_allies": false, "show_fov": false, "stream_proof": false}"#).unwrap();
+        let (path, backup) = write_overlay_allies(&root, true).unwrap();
+        assert!(path.ends_with("overlay.json"));
+        assert!(backup.contains("overlay.json.bak"));
+        assert!(overlay_show_allies(&root));
+        let saved: serde_json::Value = serde_json::from_str(&fs::read_to_string(&prefs).unwrap()).unwrap();
+        assert_eq!(saved["show_allies"], true);
+        assert_eq!(saved["show_fov"], false);
+        assert_eq!(saved["stream_proof"], false);
+        write_overlay_allies(&root, false).unwrap();
+        assert!(!overlay_show_allies(&root));
         let _ = fs::remove_dir_all(&root);
     }
 }

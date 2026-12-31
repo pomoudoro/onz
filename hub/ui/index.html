@@ -190,6 +190,13 @@
 
     <!-- ============================== CONFIG ============================== -->
     <main class="view hidden" id="view-config" role="tabpanel" aria-labelledby="tab-config">
+      <section class="card quick-dm">
+        <div class="card-head">
+          <h2>Mata-mata (DM): todos os lados</h2>
+          <label class="switch"><input type="checkbox" id="quick-dm-toggle"><span class="track"></span><span class="switch-label" id="quick-dm-label">desligado</span></label>
+        </div>
+        <p class="mini-note">Liga a mira nos dois lados (aliados liberados, sem filtro de visibilidade) e o ESP de aliados no overlay. Aplica na hora no core/overlay ativos e salva em <code>local.json</code> + <code>overlay.json</code>; também dá para alternar no overlay com <b>Ctrl+M</b> → <b>DM: todos os lados</b>.</p>
+      </section>
       <div class="grid-cfg">
         <div class="cfg-cards">
           <section class="card">
@@ -488,7 +495,7 @@
               <button class="btn ghost sm" data-action="load-preset">Carregar no formulário</button>
               <button class="btn accent sm" data-action="apply-preset">Aplicar e salvar</button>
             </div>
-            <p class="mini-note">“Aplicar e salvar” grava o preset em <code>config/local.json</code> (mantém backup).</p>
+            <p class="mini-note">“Aplicar e salvar” grava o preset em <code>config/local.json</code> (mantém backup) e o core ativo recarrega em runtime.</p>
           </section>
 
           <section class="card">
@@ -510,7 +517,7 @@
               <button class="btn ghost sm" data-action="load-default">Carregar padrão</button>
               <button class="btn ghost sm" data-action="open-config">Abrir pasta</button>
             </div>
-            <p class="mini-note">“Salvar e aplicar” reanexa automaticamente se o core estiver ativo; sem anexo, o config vale no próximo “Jogar agora”.</p>
+            <p class="mini-note">“Salvar e aplicar” aplica no core ativo em runtime (hot-swap, sem reanexar); sem anexo, o config vale no próximo “Jogar agora”.</p>
           </section>
 
           <section class="card">

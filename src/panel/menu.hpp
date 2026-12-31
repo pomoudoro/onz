@@ -25,6 +25,9 @@ void apply_onz_theme();
 void draw_menu(PanelUi& ui, PanelIpc& ipc, const MenuContext& ctx, bool* request_close);
 
 // Abas definidas em menu_config.cpp.
+// Valida o editor_cfg, envia set_config ao core (salva local.json + hot-swap)
+// e marca pending_tag/pending_seq. Retorna false (com editor_note) se invalido.
+bool apply_editor_config(PanelUi& ui, PanelIpc& ipc);
 void draw_tab_config(PanelUi& ui, PanelIpc& ipc, const MenuContext& ctx);
 void draw_tab_ac(PanelUi& ui, const MenuContext& ctx);
 void draw_tab_info(PanelUi& ui, const MenuContext& ctx);

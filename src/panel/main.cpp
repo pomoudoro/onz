@@ -27,6 +27,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -62,12 +63,12 @@ struct PanelArgs {
     std::string pipe = kIpcPipeDefault;
     int duration_seconds = 0;
     double fps = 60.0;
-    bool show_allies = false;
-    bool show_fov = true;
-    bool show_box = true;
-    bool show_skeleton = true;
-    bool show_snaplines = true;
-    bool show_target = true;
+    std::optional<bool> show_allies;
+    std::optional<bool> show_fov;
+    std::optional<bool> show_box;
+    std::optional<bool> show_skeleton;
+    std::optional<bool> show_snaplines;
+    std::optional<bool> show_target;
     bool capture_visible = false;
     bool help = false;
 };
@@ -115,17 +116,17 @@ bool parse_args(int argc, wchar_t** argv, PanelArgs& args, std::string& err) {
         } else if (arg == "--fps" && i + 1 < argc) {
             args.fps = std::atof(narrow(argv[++i]).c_str());
         } else if (arg == "--all") {
-            args.show_allies = true;
+            args.show_allies = std::optional<bool>(true);
         } else if (arg == "--no-fov") {
-            args.show_fov = false;
+            args.show_fov = std::optional<bool>(false);
         } else if (arg == "--no-box") {
-            args.show_box = false;
+            args.show_box = std::optional<bool>(false);
         } else if (arg == "--no-skeleton") {
-            args.show_skeleton = false;
+            args.show_skeleton = std::optional<bool>(false);
         } else if (arg == "--no-snaplines") {
-            args.show_snaplines = false;
+            args.show_snaplines = std::optional<bool>(false);
         } else if (arg == "--no-target") {
-            args.show_target = false;
+            args.show_target = std::optional<bool>(false);
         } else if (arg == "--capture-visible") {
             args.capture_visible = true;
         } else {
@@ -209,17 +210,11 @@ void refresh_last_session(PanelUi& ui) {
 
 int cmd_panel(const PanelArgs& args) {
     PanelUi ui;
-    ui.stream_proof = !args.capture_visible;
-    ui.vis.show_allies = args.show_allies;
-    ui.vis.show_fov = args.show_fov;
-    ui.vis.show_box = args.show_box;
-    ui.vis.show_skeleton = args.show_skeleton;
-    ui.vis.show_snaplines = args.show_snaplines;
-    ui.vis.show_target = args.show_target;
 
     // ---- config local (fallback offline) e ultima sessao ----
     std::string err;
     const auto cfg_path = resolve_config_path(exe_dir(), std::filesystem::current_path(), args.config_path);
+    const auto overlay_prefs_path = cfg_path.parent_path() / "overlay.json";
     ui.local_cfg_path = narrow(cfg_path.wstring());
     if (load_config(cfg_path, ui.local_cfg, err)) {
         ui.have_local_cfg = true;
@@ -232,6 +227,35 @@ int cmd_panel(const PanelArgs& args) {
     }
     ui.stats_dir = narrow(resolve_stats_dir(cfg_path, std::filesystem::current_path(), ui.local_cfg).wstring());
     refresh_last_session(ui);
+
+    // ---- preferencias do overlay (config/overlay.json) + overrides de CLI ----
+    std::string last_prefs_dump;
+    std::filesystem::file_time_type last_prefs_mtime{};
+    {
+        json prefs;
+        std::string perr;
+        if (std::filesystem::exists(overlay_prefs_path)) {
+            if (load_json_file(overlay_prefs_path, prefs, perr)) {
+                overlay_prefs_from_json(prefs, ui);
+                log_info(fmt("overlay ...... preferencias carregadas de %s (aliados=%s stream-proof=%s)",
+                             narrow(overlay_prefs_path.wstring()).c_str(), ui.vis.show_allies ? "on" : "off",
+                             ui.stream_proof ? "on" : "off"));
+            } else {
+                log_warn(fmt("overlay ...... preferencias ignoradas (%s)", perr.c_str()));
+            }
+            std::error_code mec;
+            last_prefs_mtime = std::filesystem::last_write_time(overlay_prefs_path, mec);
+            if (mec) last_prefs_mtime = {};
+        }
+        last_prefs_dump = overlay_prefs_to_json(ui).dump(2);
+    }
+    if (args.show_allies) ui.vis.show_allies = *args.show_allies;
+    if (args.show_fov) ui.vis.show_fov = *args.show_fov;
+    if (args.show_box) ui.vis.show_box = *args.show_box;
+    if (args.show_skeleton) ui.vis.show_skeleton = *args.show_skeleton;
+    if (args.show_snaplines) ui.vis.show_snaplines = *args.show_snaplines;
+    if (args.show_target) ui.vis.show_target = *args.show_target;
+    if (args.capture_visible) ui.stream_proof = false;
 
     // ---- overlay D3D11 + ImGui ----
     OverlayWindow overlay;
@@ -272,6 +296,28 @@ int cmd_panel(const PanelArgs& args) {
     bool focus_pending = false;
     double fps = 0.0;
     int last_sign_on_drawn = -1;
+    ULONGLONG last_prefs_check = 0;
+
+    auto write_overlay_prefs = [&]() {
+        const json j = overlay_prefs_to_json(ui);
+        const std::string dump = j.dump(2);
+        std::error_code ec;
+        if (!overlay_prefs_path.parent_path().empty()) {
+            std::filesystem::create_directories(overlay_prefs_path.parent_path(), ec);
+        }
+        std::ofstream out(overlay_prefs_path, std::ios::binary | std::ios::trunc);
+        if (!out) {
+            log_warn(fmt("overlay ...... falha ao gravar preferencias em %s",
+                         narrow(overlay_prefs_path.wstring()).c_str()));
+            return;
+        }
+        out << dump << "\n";
+        out.close();
+        last_prefs_dump = dump;
+        std::error_code mec;
+        last_prefs_mtime = std::filesystem::last_write_time(overlay_prefs_path, mec);
+        if (mec) last_prefs_mtime = {};
+    };
 
     auto set_menu_open = [&](bool open) {
         if (ui.menu_open == open) return;
@@ -765,6 +811,33 @@ int cmd_panel(const PanelArgs& args) {
             bool request_close = false;
             draw_menu(ui, ipc, mctx, &request_close);
             if (request_close) set_menu_open(false);
+        }
+
+        // ---- preferencias do overlay: recarrega mudancas externas (hub) e persiste as locais ----
+        if (now - last_prefs_check >= 400) {
+            last_prefs_check = now;
+            std::error_code mec;
+            const auto mt = std::filesystem::last_write_time(overlay_prefs_path, mec);
+            if (!mec && mt != last_prefs_mtime) {
+                last_prefs_mtime = mt;
+                json ext;
+                std::string eerr;
+                if (load_json_file(overlay_prefs_path, ext, eerr)) {
+                    PanelUi prefs_tmp;
+                    prefs_tmp.vis = ui.vis;
+                    prefs_tmp.stream_proof = ui.stream_proof;
+                    overlay_prefs_from_json(ext, prefs_tmp);
+                    const std::string ext_dump = overlay_prefs_to_json(prefs_tmp).dump(2);
+                    if (ext_dump != last_prefs_dump) {
+                        ui.vis = prefs_tmp.vis;
+                        ui.stream_proof = prefs_tmp.stream_proof;
+                        last_prefs_dump = ext_dump;
+                        log_info(fmt("overlay ...... preferencias recarregadas (aliados=%s stream-proof=%s)",
+                                     ui.vis.show_allies ? "on" : "off", ui.stream_proof ? "on" : "off"));
+                    }
+                }
+            }
+            if (overlay_prefs_to_json(ui).dump(2) != last_prefs_dump) write_overlay_prefs();
         }
 
         // ---- toast ----

@@ -40,7 +40,7 @@ void draw_human_params(json& p, bool& dirty) {
     uih::slider_f("Tempo maximo (ms)", p, "move_time_max_ms", 40.0f, 1000.0f, "%.0f", dirty);
 }
 
-void draw_tab_aim(PanelUi& ui, bool enabled) {
+void draw_tab_aim(PanelUi& ui, bool enabled, PanelIpc& ipc) {
     json& cfg = ui.editor_cfg;
     bool& dirty = ui.editor_dirty;
 
@@ -52,6 +52,13 @@ void draw_tab_aim(PanelUi& ui, bool enabled) {
         uih::text_dim("config ainda nao carregada.");
         return;
     }
+    auto auto_apply = [&]() {
+        if (enabled && ui.pending_tag.empty()) {
+            if (apply_editor_config(ui, ipc)) {
+                push_toast(ui, monotonic_ms(), true, "aplicando no core (hot-swap em runtime)...");
+            }
+        }
+    };
 
     if (ImGui::BeginChild("##aim_scroll", ImVec2(0, 0), ImGuiChildFlags_None,
                           ImGuiWindowFlags_AlwaysVerticalScrollbar)) {
@@ -75,8 +82,9 @@ void draw_tab_aim(PanelUi& ui, bool enabled) {
         uih::slider_f("Margem crosshair (deg)", aim, "hysteresis_margin_deg", 0.0f, 3.0f, "%.2f", dirty);
         uih::slider_f("Troca por distancia (ratio)", aim, "distance_switch_ratio", 0.5f, 1.5f, "%.2f", dirty);
         uih::slider_i("Margem de HP", aim, "hp_switch_margin", 0, 50, dirty);
-        uih::checkbox("Ignorar aliados", aim, "ignore_teammates", dirty);
-        uih::checkbox("Somente visiveis (m_bSpottedByMask)", aim, "visible_only", dirty);
+        if (uih::checkbox("Ignorar aliados", aim, "ignore_teammates", dirty)) auto_apply();
+        if (uih::checkbox("Somente visiveis (m_bSpottedByMask)", aim, "visible_only", dirty)) auto_apply();
+        uih::text_dim("As duas opcoes acima aplicam na hora no core (salva local.json + hot-swap).");
         uih::slider_f("Graca de visibilidade (ms)", aim, "visibility_grace_ms", 0.0f, 400.0f, "%.0f", dirty);
         uih::slider_f("Distancia maxima (m, 0=sem limite)", aim, "max_distance_m", 0.0f, 120.0f, "%.0f", dirty);
         uih::checkbox("Mix de ossos por engajamento", aim, "bone_mix", dirty);
@@ -197,7 +205,7 @@ void draw_tab_visual(PanelUi& ui) {
     VisualConfig& v = ui.vis;
     if (ImGui::BeginChild("##vis_scroll", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_AlwaysVerticalScrollbar)) {
         section_title("Overlay e stream-proof");
-        uih::text_dim("Preferencias locais do painel (runtime-only, nao vao para o config do core).");
+        uih::text_dim("Preferencias do overlay salvas automaticamente em config/overlay.json (aplicam na hora).");
         if (ImGui::Checkbox("Stream-proof (WDA_EXCLUDEFROMCAPTURE)  [F8]", &ui.stream_proof)) {
             // o main detecta a mudanca e aplica no overlay
         }
@@ -211,7 +219,7 @@ void draw_tab_visual(PanelUi& ui) {
         ImGui::Checkbox("Snaplines", &v.show_snaplines);
         ImGui::Checkbox("Textos (nome/time/HP/arma/distancia)", &v.show_labels);
         ImGui::Checkbox("Destacar alvo selecionado", &v.show_target);
-        ImGui::Checkbox("Mostrar aliados", &v.show_allies);
+        ImGui::Checkbox("Mostrar aliados (ciano) - ESP dois lados", &v.show_allies);
         ImGui::Spacing();
         section_title("Jogadores (S2.2)");
         ImGui::Checkbox("Mostrar armadura", &v.show_armor);
@@ -493,7 +501,6 @@ void apply_onz_theme() {
 }
 
 void draw_menu(PanelUi& ui, PanelIpc& ipc, const MenuContext& ctx, bool* request_close) {
-    (void)ipc;
     const bool have_core_cfg = ui.status.is_object() && ui.status.contains("config") && ui.status["config"].is_object();
     const bool editor_enabled = ctx.core_connected && have_core_cfg;
 
@@ -545,10 +552,48 @@ void draw_menu(PanelUi& ui, PanelIpc& ipc, const MenuContext& ctx, bool* request
         }
         ImGui::Separator();
 
+        // ---- atalho rapido: mata-mata com aim + ESP nos dois lados ----
+        {
+            const bool have_cfg = ui.editor_loaded && ui.editor_cfg.is_object();
+            json aim = json::object();
+            if (have_cfg && ui.editor_cfg.contains("aim") && ui.editor_cfg["aim"].is_object()) {
+                aim = ui.editor_cfg["aim"];
+            }
+            const bool aim_ignores = have_cfg ? uih::getb(aim, "ignore_teammates", true) : true;
+            const bool aim_vis_only = have_cfg ? uih::getb(aim, "visible_only", true) : true;
+            const bool dm_on = ui.vis.show_allies && !aim_ignores && !aim_vis_only;
+            bool dm_new = dm_on;
+            if (ImGui::Checkbox("DM: todos os lados (aim + ESP)##quick_dm", &dm_new)) {
+                ui.vis.show_allies = dm_new;
+                if (have_cfg) {
+                    json& am = uih::sec_obj(ui.editor_cfg, "aim");
+                    am["ignore_teammates"] = !dm_new;
+                    am["visible_only"] = !dm_new;
+                    ui.editor_dirty = true;
+                    if (ctx.core_connected && ui.pending_tag.empty()) {
+                        if (apply_editor_config(ui, ipc)) {
+                            push_toast(ui, ctx.now_ms, true,
+                                       dm_new ? "DM ligado: aim + ESP nos dois lados" : "DM desligado: aim + ESP padrao");
+                        }
+                    } else if (!ctx.core_connected) {
+                        ui.editor_note = "core offline: mudanca local pendente";
+                        ui.editor_note_ok = false;
+                    }
+                } else {
+                    ui.editor_note = "config nao carregada: apenas ESP alterado";
+                    ui.editor_note_ok = false;
+                }
+            }
+            ImGui::SameLine();
+            uih::text_dim("aim: aliados=%s, so vistos=%s | ESP: aliados=%s", aim_ignores ? "ignorados" : "incluidos",
+                          aim_vis_only ? "sim" : "nao", ui.vis.show_allies ? "on" : "off");
+        }
+        ImGui::Separator();
+
         if (ImGui::BeginTabBar("##onz_tabs", ImGuiTabBarFlags_None)) {
             if (ImGui::BeginTabItem("AIM")) {
                 ui.tab = 0;
-                draw_tab_aim(ui, editor_enabled);
+                draw_tab_aim(ui, editor_enabled, ipc);
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem("VISUAL")) {

@@ -304,6 +304,12 @@ function render(st) {
     setText("#config-status", "—");
     setText("#session-keys", "teclas: —");
   }
+  const qd = $("#quick-dm-toggle");
+  if (qd && document.activeElement !== qd) {
+    const on = !!(st.config && st.config.ignore_teammates === false && st.config.visible_only === false && st.overlay_show_allies);
+    qd.checked = on;
+    setText("#quick-dm-label", on ? "ligado" : "desligado");
+  }
   setStepState("#step-attach", attached ? "done" : st.cs2_running ? "warn" : "");
   setBadge("attach", attached ? "anexado" : "parado", attached ? "ok" : "");
   renderChips(st);
@@ -447,6 +453,8 @@ function applyAvailability() {
     }
     b.disabled = dis;
   });
+  const qd = $("#quick-dm-toggle");
+  if (qd) qd.disabled = busy || !configView;
 }
 
 async function refresh() {
@@ -623,7 +631,7 @@ const actions = {
     const preset = selectedPreset();
     if (!preset) return;
     const st = await invoke("hub_state");
-    const extra = st.core_running ? " O core será reanexado para aplicar o novo config." : "";
+    const extra = st.core_running ? " O core ativo recarrega o novo config em runtime (sem reanexar)." : "";
     const ok = await openConfirm({
       title: `Aplicar preset ${preset.label}?`,
       text: `Isso grava o preset em config/local.json (mantendo backup .bak) e substitui o config atual.${extra}`,
@@ -1062,13 +1070,49 @@ async function loadConfig() {
 async function reapplyIfAttached() {
   const st = await invoke("hub_state");
   if (st.core_running) {
-    addLog("reaplicando: desanexando para o core reler o config…", "info");
-    reportResult(await invoke("detach"), "desanexado");
-    addLog("anexando com o novo config…", "info");
-    reportResult(await invoke("attach"), "anexado");
+    addLog("config salvo; o core ativo recarrega em runtime (hot-swap).", "info");
+    toast("Aplicado no core ativo (hot-swap)", "ok");
   } else {
     addLog("config salvo; será lido no próximo “Jogar agora”.", "info");
     toast("Salvo; vale no próximo anexo", "info");
+  }
+}
+
+async function applyQuickDm(on) {
+  const tgl = $("#quick-dm-toggle");
+  if (!configView) {
+    toast("config indisponível", "err");
+    if (tgl) tgl.checked = !on;
+    return;
+  }
+  busy = true;
+  applyAvailability();
+  try {
+    cfgSet(configView.config, "aim.ignore_teammates", !on);
+    cfgSet(configView.config, "aim.visible_only", !on);
+    addLog(`DM todos os lados: ${on ? "ligando" : "desligando"} (mira + ESP)…`, "info");
+    const res = await invoke("save_config", { config: configView.config });
+    addLog(`config: ${res.message}`, "ok");
+    const ov = await invoke("set_overlay_allies", { showAllies: on });
+    addLog(`overlay: ${ov.message}`, "ok");
+    setText("#quick-dm-label", on ? "ligado" : "desligado");
+    addLog(
+      on
+        ? "DM ligado: mira nos dois lados (sem filtro de visibilidade) + ESP de aliados; core/overlay ativos recarregam em runtime."
+        : "DM desligado: mira e ESP voltam ao padrão (aliados ignorados/ocultos, somente visíveis).",
+      "ok"
+    );
+    toast(on ? "DM ligado: aim + ESP nos dois lados" : "DM desligado", "ok");
+    await loadConfig();
+    const st = await invoke("hub_state");
+    if (st.core_running) addLog("core ativo recarrega o config em runtime (hot-swap).", "info");
+  } catch (e) {
+    addLog(`DM: ${errText(e)}`, "err");
+    toast(`DM: ${errText(e)}`, "err");
+    await refresh();
+  } finally {
+    busy = false;
+    applyAvailability();
   }
 }
 
@@ -1302,6 +1346,8 @@ $$("[data-capture]").forEach((btn) => {
 });
 const presetSel = $("#preset-select");
 if (presetSel) presetSel.addEventListener("change", renderPresetDesc);
+const quickDmToggle = $("#quick-dm-toggle");
+if (quickDmToggle) quickDmToggle.addEventListener("change", () => applyQuickDm(quickDmToggle.checked));
 
 addLog("ONZ Hub iniciado. Fluxo: instalar → checar build → CS2 → anexar.", "info");
 refresh();

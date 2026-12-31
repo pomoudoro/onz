@@ -919,6 +919,60 @@ int cmd_run(const Args& args, bool live) {
         if (mouse.any_down()) (void)mouse.release_all();
     };
 
+    auto apply_runtime_config = [&](const Config& next_cfg, const char* source) -> bool {
+        KeyBindings new_bindings = bindings;
+        if (live) {
+            std::string kerr;
+            if (!parse_key_bindings(next_cfg.keys.aim, next_cfg.keys.aim_mode, next_cfg.keys.triggerbot,
+                                    next_cfg.keys.triggerbot_mode, next_cfg.keys.panic, new_bindings, kerr)) {
+                log_warn(fmt("config ....... recarga ignorada (%s): keybinds invalidas: %s", source, kerr.c_str()));
+                return false;
+            }
+        }
+        cfg = next_cfg;
+        tcfg = cfg.aim.target;
+        const MouseSensitivity new_sens = effective_sensitivity(cfg.mouse);
+        if (new_sens.valid()) sens = new_sens;
+        period_ms = 1000.0 / static_cast<double>(cfg.aim.tick_hz);
+        if (live) {
+            bindings = new_bindings;
+            const bool was_panic = keygate.panic_active();
+            keygate.reset();
+            keygate.set_panic(was_panic);
+        }
+        human.reconfigure(cfg.humanizer);
+        override_det.configure(cfg.humanizer);
+        stats_dir = resolve_stats_dir(cfg_path, std::filesystem::current_path(), cfg);
+        report.fov_limit_deg = cfg.aim.target.fov_deg;
+        report.bone = cfg.aim.target.bone;
+        report.target_mode = target_mode_name(cfg.aim.target.mode);
+        report.rcs_enabled = cfg.rcs.enabled;
+        report.rcs_strength = cfg.rcs.strength;
+        report.scope_mode = scope_mode_name(cfg.scope.mode);
+        report.triggerbot_enabled = cfg.triggerbot.enabled;
+        report.visible_only = cfg.aim.target.visible_only;
+        report.bone_mix = cfg.aim.target.bone_mix_enabled;
+        report.lock_stop_only = cfg.humanizer.lock_stop_only;
+        report.override_enabled = cfg.humanizer.override_enabled;
+        report.respect_manual = cfg.scope.respect_manual;
+        log_info(fmt("config ....... atualizado em runtime via %s (fov=%.1fdeg aliados=%s visivel=%s osso=%s "
+                     "tick=%.0fHz rcs=%s scope=%s triggerbot=%s)",
+                     source, cfg.aim.target.fov_deg,
+                     cfg.aim.target.ignore_teammates ? "ignorados" : "incluidos",
+                     cfg.aim.target.visible_only ? "sim" : "nao", bone_name(cfg.aim.target.bone), cfg.aim.tick_hz,
+                     cfg.rcs.enabled ? "sim" : "nao", scope_mode_name(cfg.scope.mode),
+                     cfg.triggerbot.enabled ? "sim" : "nao"));
+        return true;
+    };
+
+    std::filesystem::file_time_type last_cfg_mtime{};
+    {
+        std::error_code mec;
+        last_cfg_mtime = std::filesystem::last_write_time(cfg_write_path, mec);
+        if (mec) last_cfg_mtime = {};
+    }
+    double last_cfg_watch = 0.0;
+
     try {
         while (!stop_requested()) {
             const double now = monotonic_ms();
@@ -1041,41 +1095,27 @@ int cmd_run(const Args& args, bool live) {
                     log_info("panic ........ desarmado pelo painel (aperte a tecla de mira/triggerbot para rearmar)");
                 }
                 if (have_next) {
-                    cfg = next_cfg;
-                    tcfg = cfg.aim.target;
-                    const MouseSensitivity new_sens = effective_sensitivity(cfg.mouse);
-                    if (new_sens.valid()) sens = new_sens;
-                    period_ms = 1000.0 / static_cast<double>(cfg.aim.tick_hz);
-                    if (live) {
-                        KeyBindings new_b;
-                        std::string kerr;
-                        if (parse_key_bindings(cfg.keys.aim, cfg.keys.aim_mode, cfg.keys.triggerbot,
-                                               cfg.keys.triggerbot_mode, cfg.keys.panic, new_b, kerr)) {
-                            bindings = new_b;
-                            const bool was_panic = keygate.panic_active();
-                            keygate.reset();
-                            keygate.set_panic(was_panic);
-                        }
+                    (void)apply_runtime_config(next_cfg, "painel");
+                    std::error_code mec;
+                    const auto mt = std::filesystem::last_write_time(cfg_write_path, mec);
+                    if (!mec) last_cfg_mtime = mt;
+                }
+            }
+
+            // Hub/editor externo: recarrega config/local.json se o arquivo mudou.
+            if (now - last_cfg_watch >= 400) {
+                last_cfg_watch = now;
+                std::error_code mec;
+                const auto mt = std::filesystem::last_write_time(cfg_write_path, mec);
+                if (!mec && mt != last_cfg_mtime) {
+                    last_cfg_mtime = mt;
+                    Config loaded;
+                    std::string lerr;
+                    if (load_config(cfg_write_path, loaded, lerr)) {
+                        (void)apply_runtime_config(loaded, "arquivo local");
+                    } else {
+                        log_warn("config ....... recarga ignorada (arquivo local): " + lerr);
                     }
-                    human.reconfigure(cfg.humanizer);
-                    override_det.configure(cfg.humanizer);
-                    stats_dir = resolve_stats_dir(cfg_path, std::filesystem::current_path(), cfg);
-                    report.fov_limit_deg = cfg.aim.target.fov_deg;
-                    report.bone = cfg.aim.target.bone;
-                    report.target_mode = target_mode_name(cfg.aim.target.mode);
-                    report.rcs_enabled = cfg.rcs.enabled;
-                    report.rcs_strength = cfg.rcs.strength;
-                    report.scope_mode = scope_mode_name(cfg.scope.mode);
-                    report.triggerbot_enabled = cfg.triggerbot.enabled;
-                    report.visible_only = cfg.aim.target.visible_only;
-                    report.bone_mix = cfg.aim.target.bone_mix_enabled;
-                    report.lock_stop_only = cfg.humanizer.lock_stop_only;
-                    report.override_enabled = cfg.humanizer.override_enabled;
-                    report.respect_manual = cfg.scope.respect_manual;
-                    log_info(fmt("config ....... atualizado em runtime via painel (fov=%.1fdeg osso=%s tick=%.0fHz rcs=%s scope=%s triggerbot=%s)",
-                                 cfg.aim.target.fov_deg, bone_name(cfg.aim.target.bone), cfg.aim.tick_hz,
-                                 cfg.rcs.enabled ? "sim" : "nao", scope_mode_name(cfg.scope.mode),
-                                 cfg.triggerbot.enabled ? "sim" : "nao"));
                 }
             }
 
