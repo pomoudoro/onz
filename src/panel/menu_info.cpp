@@ -139,7 +139,7 @@ void draw_tab_info(PanelUi& ui, const MenuContext& ctx) {
         uih::text_dim("exe dir: %s", narrow(exe_dir().wstring()).c_str());
 
         section_title("Atalhos");
-        ImGui::BulletText("Insert: abre/fecha este menu (menu aberto captura mouse/teclado; fechado e click-through).");
+        ImGui::BulletText("Insert ou Ctrl+M: abre/fecha este menu (menu aberto captura mouse/teclado; fechado e click-through).");
         ImGui::BulletText("F8: alterna stream-proof/on-air (WDA_EXCLUDEFROMCAPTURE) em runtime.");
         ImGui::BulletText("Ctrl+C no console: encerra o painel. No core: panic configurado desarma tudo e solta botoes.");
         ImGui::BulletText("Config aplicada pelo menu faz hot-swap no core sem reiniciar a sessao.");

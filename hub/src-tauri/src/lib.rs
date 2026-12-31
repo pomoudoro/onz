@@ -677,13 +677,14 @@ fn validate_config(config: &serde_json::Value) -> Result<(), String> {
     check_num(mouse, "mouse", "sensitivity", 0.1, 10.0)?;
     check_num(mouse, "mouse", "m_yaw", 0.005, 0.1)?;
     check_num(mouse, "mouse", "m_pitch", 0.005, 0.1)?;
-    check_num(mouse, "mouse", "counts_per_degree_x", 0.0, 100000.0)?;
-    check_num(mouse, "mouse", "counts_per_degree_y", 0.0, 100000.0)?;
+    // cpd assinado: no CS o eixo X calibrado fica negativo (~-36 counts/grau).
+    check_num(mouse, "mouse", "counts_per_degree_x", -100000.0, 100000.0)?;
+    check_num(mouse, "mouse", "counts_per_degree_y", -100000.0, 100000.0)?;
     if mouse.get("calibrated").and_then(|v| v.as_bool()) == Some(true) {
         let cx = mouse.get("counts_per_degree_x").and_then(|v| v.as_f64()).unwrap_or(0.0);
         let cy = mouse.get("counts_per_degree_y").and_then(|v| v.as_f64()).unwrap_or(0.0);
-        if cx <= 0.0 || cy <= 0.0 {
-            return Err("config inválido: mouse.counts_per_degree_x/y precisa ser > 0 quando calibrated=true".into());
+        if cx == 0.0 || cy == 0.0 {
+            return Err("config inválido: mouse.counts_per_degree_x/y precisa ser != 0 quando calibrated=true".into());
         }
     }
     if !mouse.get("calibrated_at").map(|v| v.is_string()).unwrap_or(false) {
@@ -2333,6 +2334,21 @@ mod tests {
         bad["mouse"]["counts_per_degree_x"] = serde_json::json!(0.0);
         bad["mouse"]["counts_per_degree_y"] = serde_json::json!(0.0);
         assert!(validate_config(&bad).unwrap_err().contains("mouse.counts_per_degree"));
+        let mut bad: serde_json::Value = serde_json::from_str(&text).unwrap();
+        bad["mouse"]["calibrated"] = serde_json::json!(true);
+        bad["mouse"]["counts_per_degree_x"] = serde_json::json!(-100001.0);
+        bad["mouse"]["counts_per_degree_y"] = serde_json::json!(36.0);
+        assert!(validate_config(&bad).unwrap_err().contains("mouse.counts_per_degree_x"));
+        let mut signed: serde_json::Value = serde_json::from_str(&text).unwrap();
+        signed["mouse"]["calibrated"] = serde_json::json!(true);
+        signed["mouse"]["counts_per_degree_x"] = serde_json::json!(-36.363624572753906);
+        signed["mouse"]["counts_per_degree_y"] = serde_json::json!(36.3636360168457);
+        validate_config(&signed).expect("cpd assinado calibrado válido");
+        let mut one_sided: serde_json::Value = serde_json::from_str(&text).unwrap();
+        one_sided["mouse"]["calibrated"] = serde_json::json!(true);
+        one_sided["mouse"]["counts_per_degree_x"] = serde_json::json!(-36.0);
+        one_sided["mouse"]["counts_per_degree_y"] = serde_json::json!(0.0);
+        assert!(validate_config(&one_sided).unwrap_err().contains("mouse.counts_per_degree"));
         let mut bad: serde_json::Value = serde_json::from_str(&text).unwrap();
         bad["humanizer"]["base"]["reaction_min_ms"] = serde_json::json!(500.0);
         bad["humanizer"]["base"]["reaction_max_ms"] = serde_json::json!(100.0);

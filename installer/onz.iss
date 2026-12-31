@@ -67,9 +67,9 @@ Source: "{#MyStageDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#MyStageDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\ONZ / CS2"; Filename: "{app}\{#MyAppExeName}"
+Name: "{group}\ONZ CS2"; Filename: "{app}\{#MyAppExeName}"
 Name: "{group}\Desinstalar ONZ"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\ONZ / CS2"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
+Name: "{autodesktop}\ONZ CS2"; Filename: "{app}\{#MyAppExeName}"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchProgram,ONZ / CS2}"; Flags: nowait postinstall skipifsilent

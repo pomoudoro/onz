@@ -173,7 +173,7 @@ Detalhes de arquitetura, feed de offsets assinado, chaves, flags do instalador e
 .\build\x64-release\bin\onz-panel.exe
 ```
 
-No painel, **Insert** abre/fecha o menu e **F8** alterna o stream-proof. Teclas padrão do core: mira `xbutton2` (`hold`), triggerbot `xbutton1` (`hold`) e panic `end`. CLI completa, config v5, presets e regras do humanizer em [docs/config.md](docs/config.md); abas e IPC do painel em [docs/panel.md](docs/panel.md).
+No painel, **Insert** ou **Ctrl+M** abre/fecha o menu (útil em teclados 60% sem Insert) e **F8** alterna o stream-proof. Teclas padrão do core: mira `xbutton2` (`hold`), triggerbot `xbutton1` (`hold`) e panic `end`. CLI completa, config v5, presets e regras do humanizer em [docs/config.md](docs/config.md); abas e IPC do painel em [docs/panel.md](docs/panel.md).
 
 ## Estado
 

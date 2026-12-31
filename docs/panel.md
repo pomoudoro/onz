@@ -21,7 +21,7 @@ Arquivos: `src/panel/*`, `src/core/ipc/*`, `third_party/imgui/` (v1.93.1 vendori
 - **stream-proof** dinâmico: `WDA_EXCLUDEFROMCAPTURE` (`0x11`) ligado por padrão
   (invisível em capturas/stream), alternável por **F8** ou pela aba VISUAL; o log
   registra `overlay ...... stream-proof ON/OFF`;
-- **menu interativo** com **Insert**: alterna a janela entre click-through e
+- **menu interativo** com **Insert** ou **Ctrl+M**: alterna a janela entre click-through e
   interativa (recebe mouse/teclado do ImGui), devolve o foco ao CS2 ao fechar e
   reafirma `HWND_TOPMOST` a cada frame visível (`SWP_NOACTIVATE`) para continuar
   acima do CS2, que também é topmost.
@@ -55,7 +55,7 @@ jogo, o `panel` esconde a janela e para de desenhar.
 | `--capture-visible` | inicia com stream-proof OFF (`WDA_EXCLUDEFROMCAPTURE` desligado; para screenshot) |
 | `--help` | ajuda completa |
 
-Teclas globais do painel: **Insert** abre/fecha o menu; **F8** alterna stream-proof.
+Teclas globais do painel: **Insert** ou **Ctrl+M** abre/fecha o menu (Ctrl+M cobre teclados 60% sem Insert); **F8** alterna stream-proof.
 As teclas de mira/triggerbot/panic continuam sendo lidas e aplicadas pelo core
 (`keys.*` no config), não pelo painel.
 

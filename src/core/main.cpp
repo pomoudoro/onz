@@ -842,24 +842,36 @@ int cmd_run(const Args& args, bool live) {
     if (state < kSignOnStateFull) {
         log_info(fmt("aguardando ... signOnState=%d (precisa >= %d/em partida)", state, kSignOnStateFull));
         const double wait_start = monotonic_ms();
-        const double wait_limit = deadline != 0.0 ? deadline : wait_start + 10000.0;
+        // No modo live sem duracao (hub), espera ate a partida comecar ou o
+        // hub/CS2 encerrar; dry-run/verify mantem o limite curto de 10s.
+        const double wait_limit = deadline != 0.0 ? deadline : (live ? 0.0 : wait_start + 10000.0);
         while (!stop_requested() && (deadline == 0.0 || monotonic_ms() < deadline) &&
                check_process_alive(a.process)) {
             state = read_sign_on_state(reader, off, engine2);
             status_sign_on = state;
             publish_ipc_status(false);
             if (state >= kSignOnStateFull) break;
-            if (monotonic_ms() >= wait_limit) break;
+            if (wait_limit != 0.0 && monotonic_ms() >= wait_limit) break;
             std::this_thread::sleep_for(std::chrono::milliseconds(100));
         }
     }
     if (state < kSignOnStateFull) {
+        const bool stopped = stop_requested();
+        const bool alive = check_process_alive(a.process);
         status_phase = "fora_de_partida";
         publish_ipc_status(true);
         ipc_server.stop();
         if (stop_event) CloseHandle(stop_event);
         timeEndPeriod(1);
         SetConsoleCtrlHandler(console_ctrl_handler, FALSE);
+        if (stopped) {
+            log_info("parada ........ solicitada antes da partida");
+            return 0;
+        }
+        if (!alive) {
+            log_error("ERRO: cs2 encerrou antes da partida");
+            return 1;
+        }
         log_error(fmt("ERRO: fora de partida (signOnState=%d); entre em partida para %s", state, mode.c_str()));
         return 1;
     }
@@ -885,6 +897,7 @@ int cmd_run(const Args& args, bool live) {
     int dry_last_target = -1;
     double last_dims = monotonic_ms();
     double last_state = monotonic_ms();
+    bool in_match = true;
     double last_log = 0.0;
     bool warned_focus = false;
     bool warned_disabled = false;
@@ -917,9 +930,26 @@ int cmd_run(const Args& args, bool live) {
             if (now - last_state >= 500) {
                 last_state = now;
                 const int s = read_sign_on_state(reader, off, engine2);
-                if (s >= 0 && s < kSignOnStateFull) {
-                    log_info(fmt("fim de partida (signOnState=%d)", s));
-                    break;
+                if (s >= 0) {
+                    status_sign_on = s;
+                    const bool now_in_match = s >= kSignOnStateFull;
+                    if (in_match && !now_in_match) {
+                        in_match = false;
+                        status_phase = "waiting_match";
+                        log_info(fmt("fora de partida (signOnState=%d); aguardando retorno a partida", s));
+                        if (live) {
+                            if (!human.idle()) (void)human.abort(now, AbortReason::TargetLost);
+                            lead.reset();
+                            override_det.reset();
+                            sent_yaw_deg = 0.0f;
+                            sent_pitch_deg = 0.0f;
+                            if (mouse.any_down() || scope.right_down() || trigger.holding()) release_buttons(now);
+                        }
+                    } else if (!in_match && now_in_match) {
+                        in_match = true;
+                        status_phase = "running";
+                        log_info(fmt("partida retomada (signOnState=%d)", s));
+                    }
                 }
             }
             if (now - last_dims >= 1000) {
@@ -1049,6 +1079,8 @@ int cmd_run(const Args& args, bool live) {
                 }
             }
 
+            if (in_match) {
+            status_phase = "running";
             const auto m = reader.read<std::array<float, 16>>(client + off.global_offset("dwViewMatrix"));
             if (m) {
                 bool finite = true;
@@ -1426,6 +1458,12 @@ int cmd_run(const Args& args, bool live) {
                     warned_disabled = true;
                     log_warn("aviso ........ aim.enabled=false: sem movimento");
                 }
+            }
+            } else {
+                status_phase = "waiting_match";
+                status_kf = KeyFrame{};
+                status_target = nullptr;
+                status_local = nullptr;
             }
 
         sleep_tick:

@@ -272,9 +272,9 @@ void test_config(const std::filesystem::path& src) {
         check(approx(wc.mouse.sensitivity, 10.0f) && approx(wc.mouse.m_yaw, 0.005f) &&
                   approx(wc.mouse.m_pitch, 0.1f),
               "clamps mouse eixos");
-        check(approx(wc.mouse.counts_per_degree_x, 0.0f) && approx(wc.mouse.counts_per_degree_y, 20.0f) &&
-                  !wc.mouse.calibrated,
-              "mouse calibrado com cpd<=0 desliga calibrated");
+        check(approx(wc.mouse.counts_per_degree_x, -4.0f) && approx(wc.mouse.counts_per_degree_y, 20.0f) &&
+                  wc.mouse.calibrated,
+              "mouse calibrado com cpd assinado preserva sinal e calibrated");
         check(approx(wc.humanizer.lost_grace_ms, 2000.0f) && approx(wc.humanizer.correction_gain, 0.9f),
               "clamps humanizer globais");
         const auto& wb = wc.humanizer.base;
@@ -291,15 +291,27 @@ void test_config(const std::filesystem::path& src) {
         check(approx(wc.humanizer.per_weapon[static_cast<size_t>(WeaponClass::AK)].ease, 10.0f) &&
                   approx(wc.humanizer.per_weapon[static_cast<size_t>(WeaponClass::AWP)].miss_pct, 0.0f),
               "clamps humanizer por arma");
-        // Calibracao valida (cpd>0) permanece calibrada.
+        // Calibracao valida com cpd assinado (x negativo no CS) permanece calibrada.
         nlohmann::json cal = j;
-        cal["mouse"]["counts_per_degree_x"] = 40.0;
+        cal["mouse"]["counts_per_degree_x"] = -40.0;
         cal["mouse"]["counts_per_degree_y"] = 42.0;
         cal["mouse"]["calibrated"] = true;
         Config cc;
         check(config_from_json(cal, cc, jerr) && cc.mouse.calibrated &&
-                  approx(cc.mouse.counts_per_degree_x, 40.0f) && approx(cc.mouse.counts_per_degree_y, 42.0f),
-              "mouse calibrado valido permanece");
+                  approx(cc.mouse.counts_per_degree_x, -40.0f) && approx(cc.mouse.counts_per_degree_y, 42.0f),
+              "mouse calibrado assinado permanece");
+        nlohmann::json zero_cpd = cal;
+        zero_cpd["mouse"]["counts_per_degree_x"] = 0.0;
+        Config zc;
+        check(config_from_json(zero_cpd, zc, jerr) && !zc.mouse.calibrated,
+              "mouse calibrado com cpd_x=0 desliga calibrated");
+        nlohmann::json big_cpd = cal;
+        big_cpd["mouse"]["counts_per_degree_x"] = -999999.0;
+        big_cpd["mouse"]["counts_per_degree_y"] = 999999.0;
+        Config bc;
+        check(config_from_json(big_cpd, bc, jerr) && approx(bc.mouse.counts_per_degree_x, -100000.0f) &&
+                  approx(bc.mouse.counts_per_degree_y, 100000.0f) && bc.mouse.calibrated,
+              "cpd assinado faz clamp em [-100000,100000]");
         nlohmann::json partial = nlohmann::json::object();
         partial["aim"] = {{"fov_deg", 6.0}};
         Config pback;

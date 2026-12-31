@@ -92,7 +92,7 @@ void print_usage() {
     log_line("  --capture-visible    desliga WDA_EXCLUDEFROMCAPTURE (stream-proof OFF; para screenshot)");
     log_line("  --help               mostra esta ajuda");
     log_line("");
-    log_line("Teclas: Insert abre/fecha o menu (6 abas: AIM/VISUAL/WORLD/CONFIG/AC/INFO); F8 alterna stream-proof.");
+    log_line("Teclas: Insert ou Ctrl+M abre/fecha o menu (6 abas: AIM/VISUAL/WORLD/CONFIG/AC/INFO); F8 alterna stream-proof.");
     log_line("Leitura: PROCESS_VM_READ | PROCESS_QUERY_LIMITED_INFORMATION + ReadProcessMemory. O painel nao envia input.");
     log_line("Config: o core e dono do config (config/local.json), editado via pipe; presets e hotkeys valem em runtime.");
 }
@@ -280,7 +280,7 @@ int cmd_panel(const PanelArgs& args) {
             overlay.set_interactive(true);
             ui.focus_next = true;
             focus_pending = true;
-            log_info("painel ...... menu aberto (interativo; Insert fecha e devolve o foco ao CS2)");
+            log_info("painel ...... menu aberto (interativo; Insert ou Ctrl+M fecha e devolve o foco ao CS2)");
         } else {
             overlay.set_interactive(false);
             focus_pending = false;
@@ -365,9 +365,10 @@ int cmd_panel(const PanelArgs& args) {
     const double period_ms = 1000.0 / args.fps;
     double next_frame = monotonic_ms();
     ToggleKey insert_key(VK_INSERT);
+    ToggleKey menu_m_key('M');
     ToggleKey f8_key(VK_F8);
 
-    log_info(fmt("overlay ...... onz-panel ativo (fps=%.0f, stream-proof=%s; Insert menu; F8 stream-proof; Ctrl+C encerra)",
+    log_info(fmt("overlay ...... onz-panel ativo (fps=%.0f, stream-proof=%s; Insert/Ctrl+M menu; F8 stream-proof; Ctrl+C encerra)",
                  args.fps, ui.stream_proof ? "on" : "OFF(--capture-visible)"));
 
     while (!g_stop.load()) {
@@ -460,8 +461,13 @@ int cmd_panel(const PanelArgs& args) {
             game_hwnd = find_game_window(att->process.pid());
         }
 
-        // ---- teclas globais (overlay): Insert menu / F8 stream-proof ----
-        if (insert_key.tick() && !ImGui::GetIO().WantTextInput) set_menu_open(!ui.menu_open);
+        // ---- teclas globais (overlay): Insert ou Ctrl+M menu / F8 stream-proof ----
+        const bool insert_edge = insert_key.tick();
+        const bool menu_m_edge = menu_m_key.tick();
+        const bool ctrl_down = (GetAsyncKeyState(VK_CONTROL) & 0x8000) != 0;
+        if ((insert_edge || (ctrl_down && menu_m_edge)) && !ImGui::GetIO().WantTextInput) {
+            set_menu_open(!ui.menu_open);
+        }
         if (f8_key.tick()) {
             ui.stream_proof = !ui.stream_proof;
             push_toast(ui, mono, true, ui.stream_proof ? "stream-proof ON (oculto em capturas)" : "stream-proof OFF (visivel em capturas)");
@@ -582,7 +588,7 @@ int cmd_panel(const PanelArgs& args) {
                                    hud_dim()});
                 }
             }
-            hud.push_back({fmt("overlay: fps %.0f  menu %s (Insert)  stream-proof %s (F8)  anexo read-only  visibilidade "
+            hud.push_back({fmt("overlay: fps %.0f  menu %s (Insert/Ctrl+M)  stream-proof %s (F8)  anexo read-only  visibilidade "
                                "m_bSpottedByMask (aprox.)",
                                fps, ui.menu_open ? "aberto" : "fechado", ui.stream_proof ? "ON" : "OFF"),
                            hud_dim()});

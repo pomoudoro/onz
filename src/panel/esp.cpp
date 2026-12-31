@@ -26,6 +26,10 @@ constexpr Rgb kColArmor{96, 180, 255};
 constexpr Rgb kColC4{255, 84, 56};
 constexpr Rgb kColWeapon{235, 225, 180};
 
+// Alguns builds trazem ossos outlier (~1000u da origem do pawn) na array do
+// esqueleto. Projetar esses pontos estoura o bbox e as barras de HP/armadura.
+constexpr float kMaxBoneOffsetUnits = 120.0f;
+
 ImU32 rgba(const Rgb& c, int a) { return IM_COL32(c.r, c.g, c.b, a); }
 
 Rgb rgb_from_floats(const float c[3]) {
@@ -364,6 +368,7 @@ bool draw_esp(const EspFrame& in, const VisualConfig& vis) {
                 const float hf = static_cast<float>(height);
                 for (int b = 0; b < skel::kCount; ++b) {
                     if (!rp.skeleton->has(b)) continue;
+                    if (p.has_origin && length(rp.skeleton->get(b) - p.origin) > kMaxBoneOffsetUnits) continue;
                     Vec2 sp{};
                     if (!world_to_screen(matrix, width, height, rp.skeleton->get(b), sp)) continue;
                     rp.screen[b] = sp;

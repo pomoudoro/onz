@@ -539,9 +539,11 @@ bool config_from_json(const json& j, Config& out, std::string& err) {
         c.mouse.sensitivity = clampf(c.mouse.sensitivity, 0.1f, 10.0f);
         c.mouse.m_yaw = clampf(c.mouse.m_yaw, 0.005f, 0.1f);
         c.mouse.m_pitch = clampf(c.mouse.m_pitch, 0.005f, 0.1f);
-        c.mouse.counts_per_degree_x = clampf(c.mouse.counts_per_degree_x, 0.0f, 100000.0f);
-        c.mouse.counts_per_degree_y = clampf(c.mouse.counts_per_degree_y, 0.0f, 100000.0f);
-        if (c.mouse.calibrated && (c.mouse.counts_per_degree_x <= 0.0f || c.mouse.counts_per_degree_y <= 0.0f)) {
+        // cpd e assinado: no CS, dx>0 (direita) diminui o yaw, entao cpd_x
+        // calibrado e negativo (~-36 counts/grau). Aceita os dois sinais.
+        c.mouse.counts_per_degree_x = clampf(c.mouse.counts_per_degree_x, -100000.0f, 100000.0f);
+        c.mouse.counts_per_degree_y = clampf(c.mouse.counts_per_degree_y, -100000.0f, 100000.0f);
+        if (c.mouse.calibrated && (c.mouse.counts_per_degree_x == 0.0f || c.mouse.counts_per_degree_y == 0.0f)) {
             c.mouse.calibrated = false;
         }
         c.humanizer.lost_grace_ms = clampf(c.humanizer.lost_grace_ms, 0.0f, 2000.0f);

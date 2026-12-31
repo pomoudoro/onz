@@ -532,7 +532,7 @@ void draw_menu(PanelUi& ui, PanelIpc& ipc, const MenuContext& ctx, bool* request
         ImGui::TextUnformatted("ONZ / CS2");
         ImGui::PopStyleColor();
         ImGui::SameLine();
-        uih::text_dim("de primeira.  |  v%s  |  Insert fecha  |  F8 stream-proof", kVersion);
+        uih::text_dim("de primeira.  |  v%s  |  Insert/Ctrl+M fecha  |  F8 stream-proof", kVersion);
         ImGui::SameLine();
         if (ctx.core_connected) {
             ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.48f, 0.86f, 0.56f, 1.0f));
@@ -579,7 +579,7 @@ void draw_menu(PanelUi& ui, PanelIpc& ipc, const MenuContext& ctx, bool* request
             ImGui::EndTabBar();
         }
         ImGui::Separator();
-        if (ImGui::Button("Fechar menu (Insert)")) {
+        if (ImGui::Button("Fechar menu (Insert/Ctrl+M)")) {
             if (request_close) *request_close = true;
         }
     } else {
