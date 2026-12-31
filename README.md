@@ -184,7 +184,7 @@ A **v0.2.0** conclui o escopo S2. Build alvo: `27459479` (Patch 1.42.0.2, 16/12/
 | S0 — toolchain, build e `build.json` | Concluído |
 | S1 — v0.1: core read-only, offsets, alvo, mira e humanizer v1 | Concluído |
 | S2 — v0.2.0: perfis/RCS/scope/triggerbot, painel, WORLD, refinamentos v4/v5, hub, instalador, hardening | Concluído |
-| S3 — research (raycast/visibilidade, KMDF, HID, DMA) | Planejado, não iniciado |
+| S3 — research (raycast/visibilidade, KMDF, HID, DMA, FACEIT/GC) | Planejado, não iniciado |
 
 **Limites e validação pendente**
 
@@ -228,7 +228,7 @@ Metodologia, tabelas por sessão, evidências brutas, hashes e limites completos
 
 - **Concluído:** S0, S1 (v0.1) e S2 (v0.2.0).
 - **Validação em aberto:** sessão ao vivo com input físico (Tier S #2); observação ao vivo de C4 plantada, granadas e `dormant=1`; atualização de versão futura pela UI e cliques no tray; inventário/economia/radar.
-- **S3 — research (planejado, fora da v0.2.0):** raycast/visibilidade (wall check), KMDF em VM, HID, DMA e leaked certs (FACEIT/GC). Research não é compromisso de entrega nem promessa de bypass ou indetecção.
+- **S3 — research (planejado, fora da v0.2.0):** raycast/visibilidade (wall check), KMDF em VM, HID, DMA e leaked certs (FACEIT/GC). Research não é compromisso de entrega nem promessa de bypass ou indetecção. Regras, requisitos, gaps e runbook em [docs/faceit-gc.md](docs/faceit-gc.md).
 
 ## Documentação complementar
 
@@ -241,6 +241,7 @@ Metodologia, tabelas por sessão, evidências brutas, hashes e limites completos
 | [docs/offsets.md](docs/offsets.md) | Contrato, REA, pipeline e tabela de offsets da build `27459479` |
 | [docs/validation.md](docs/validation.md) | Sessões offline, refinamentos v4/v5, painel, WORLD, hardening e publicação |
 | [docs/hardening.md](docs/hardening.md) | Auditoria S2.4: metodologia, contrato read-only, saídas reais e limites |
+| [docs/faceit-gc.md](docs/faceit-gc.md) | Research FACEIT/GC (S3, planejado): regras, requisitos, superfície do ONZ, gaps e runbook |
 | [docs/checklist-melhorias.md](docs/checklist-melhorias.md) | Checklist dos lotes v0.2 e limites de cada entrega |
 | [docs/changelog.md](docs/changelog.md) | Histórico de versões e marcos |
 | [LICENSE](LICENSE) | Licença GPL-3.0 |

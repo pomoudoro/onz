@@ -206,7 +206,7 @@ Fora do lote: hardening/auditoria estilo-VAC (S2.4 do plano) e pesquisa S3.
   partir de `main`; o download/instalação automática pela UI e o clique no tray
   seguem não automatizados (detalhes em [hub.md](hub.md) e na seção Publicação
   de [validation.md](validation.md)).
-- **FACEIT/GC:** fora do B1 usermode; o plano de pesquisa 2PC/HID é separado.
+- **FACEIT/GC:** fora do B1 usermode; regras, requisitos, gaps e runbook em [faceit-gc.md](faceit-gc.md) (S3, planejado).
 
 ---
 

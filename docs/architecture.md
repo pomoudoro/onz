@@ -128,6 +128,7 @@ docs/panel.md                        arquitetura do painel ImGui/D3D11, abas, pr
 docs/validation.md                   evidência das sessões offline, refinamentos, hardening, painel, WORLD e publicação
 docs/hardening.md                    auditoria S2.4 (metodologia, contrato read-only, saídas reais e limites)
 docs/checklist-melhorias.md          checklist dos lotes de refinamentos v0.2 (config v4/v5/S2.4/S2.1/WORLD) e limites
+docs/faceit-gc.md                    research FACEIT/GC (S3, planejado): regras, requisitos, gaps e runbook
 docs/changelog.md                    histórico de versões e marcos
 third_party/nlohmann/                JSON (MIT)
 third_party/imgui/                   Dear ImGui v1.93.1 vendorizado (MIT)
@@ -141,4 +142,5 @@ third_party/imgui/                   Dear ImGui v1.93.1 vendorizado (MIT)
 - [offsets.md](offsets.md) — contrato, REA e tabela de offsets da build 27459479.
 - [hardening.md](hardening.md) — auditoria S2.4 e limites do que foi observado.
 - [validation.md](validation.md) — evidências, metodologia e limites de validação.
+- [faceit-gc.md](faceit-gc.md) — research e plano de construção para FACEIT e Gamers Club (S3, planejado).
 - [changelog.md](changelog.md) — versões e marcos.
