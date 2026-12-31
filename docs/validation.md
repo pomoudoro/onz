@@ -913,6 +913,16 @@ Higiene e republicação antes de abrir o repositório:
   assinatura do manifesto == `.sig`; assinatura minisign verificada
   criptograficamente (Ed25519 sobre Blake2b-512 do instalador) contra a pubkey
   embutida; key id `e3e4d1c60ff65061` == pubkey.
+- **Repositório público novo:** o remoto `pomoudoro/onz` anterior (que ainda
+  servia objetos antigos por SHA após a reescrita, incluindo o raw de
+  `docs/validation/v3-ak-session-1.shots.json`) foi tornado privado e renomeado;
+  um `pomoudoro/onz` novo e vazio foi criado público (`has_issues=true`,
+  `has_projects=true`, `has_wiki=false`, `has_downloads=false`,
+  `has_discussions=false`, default `main`), recebeu `main` (`733bb9d`) e a tag
+  `v0.2.0` (`dacd3cd` → `2cc5c90`), e teve a release recriada com os três
+  assets. Verificação anônima no repo novo: commits antigos
+  (`4ac2927…`, `4d85269…`, `f8d73cd…`) → API 422 `No commit found for SHA`;
+  raw antigo → HTTP 404; raw de `main` novo não contém o nome de usuário local.
 - **Canal público anônimo:** com o repo público, `GET` anônimo (sem token) de
   `https://github.com/pomoudoro/onz/releases/latest/download/{latest.json,ONZ-Setup-0.2.0.exe.sig,ONZ-Setup-0.2.0.exe}`
   → HTTP 200; digests baixados == locais; `latest.json` sem BOM (início
@@ -936,7 +946,8 @@ Higiene e republicação antes de abrir o repositório:
   (`push` em `main` e `pull_request`;
   `https://github.com/pomoudoro/onz/actions/workflows/ci.yml`) — jobs
   `C++ build, tests and hardening` e `Hub Rust tests and UI syntax` concluíram
-  com `success`; o badge do README aponta para esse workflow.
+  com `success` no repo novo (run `52987917789`, `main` `733bb9d`: 2m5s e
+  4m12s); o badge do README aponta para esse workflow.
 - **Limite desta rodada:** `onz-core --verify --soak 1` não passou no CS2 aberto
   (pid 36528): gate de disco/runtime OK (build 27459479, `signOnState=6`), mas o
   smoke S1.4 falhou nos itens 2/4/5/6 (`controller ou pawn nulo/invalido`, sem
