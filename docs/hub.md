@@ -216,6 +216,12 @@ $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<senha>"
 .\tools\package_release.ps1 -SignUpdate
 ```
 
+> **Chave vigente (31/12/2026):** o par minisign foi rotacionado (key id
+> `6150F60FC6D1E4E3`); a pubkey em `tauri.conf.json` confere com
+> `hub_updater.key.pub`. A chave privada criptografada e a senha ficam em
+> `%LOCALAPPDATA%\onz\keys\` fora do repositório; as chaves anteriores ficaram
+> como `.old` apenas localmente.
+
 > **Canal público:** o repositório `pomoudoro/onz` e a release `v0.2.0` são
 > públicos. O `latest.json` é gravado em UTF-8 sem BOM pelo gerador
 > (`tools/package_release.ps1 -SignUpdate`), o instalador `v0.2.0` foi gerado a

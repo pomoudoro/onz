@@ -689,7 +689,7 @@ on-air/stream-proof por F8. Arquitetura, abas, protocolo IPC e comandos em
 | Pacote (`package_release.ps1 -SignUpdate`) | build C++ + hub OK; stage 14 arquivos/15,87 MB; `ONZ-Setup-0.2.0.exe` 5 838 274 B (sha256 `6BD5A1AF522DB2A107A506516BBEA26F37D9C023E9AA50121F69468CB04A5B2C`); `.sig` + `dist\latest.json` com assinatura idêntica; hub do stage == release (`B9DCF5F4…`, inalterado); core/panel do stage == build (sha256 acima) |
 | Instalação silenciosa em diretório temp | exit 0; 15 arquivos; 4 presets; hub e painel == stage; `onz-core --version` 0.2.0; `--verify --soak 1` 7/7 PASS `SMOKE OK`; `--dry-run --preset casual --duration 2` 250 ticks/0 falhas/0 sends; desinstalação exit 0 removeu o diretório |
 | Sobre-instalação em `%LOCALAPPDATA%\Programs\ONZ` | exit 0; `config\local.json` (ainda v4 em disco) e `stats\last-session.json` preservados (sha256 `4E2D1E6D…` / `00C93FFA…` idênticos); binários, default e presets iguais ao stage; `onz-core --version` 0.2.0 |
-| Release GitHub v0.2.0 (estado S2.1) | publicada em `https://github.com/pomoudoro/onz/releases/tag/v0.2.0` (tag `v0.2.0` → `6363843`, histórico reescrito) com `ONZ-Setup-0.2.0.exe` (5 838 274 B, digest sha256 `6bd5a1af…` = local), `ONZ-Setup-0.2.0.exe.sig` (424 B, sha256 `95aee300…`) e `latest.json` (926 B, sha256 `12c818a0…`); naquele momento o repo era privado e o GET anônimo retornava 404. A release foi republicada a partir de `main` na publicação pública (ver seção Publicação) |
+| Release GitHub v0.2.0 (estado S2.1) | publicada em `https://github.com/pomoudoro/onz/releases/tag/v0.2.0` (tag `v0.2.0` → `6363843` após reescrita do histórico; depois movida para `2cc5c90` na republicação) com `ONZ-Setup-0.2.0.exe` (5 838 274 B, digest sha256 `6bd5a1af…` = local), `ONZ-Setup-0.2.0.exe.sig` (424 B, sha256 `95aee300…`) e `latest.json` (926 B, sha256 `12c818a0…`); naquele momento o repo era privado e o GET anônimo retornava 404. A release foi republicada a partir de `main` na publicação pública (ver seção Publicação) |
 
 ## Correções achadas na validação
 
@@ -873,3 +873,73 @@ write/inject/hook; `SendInput` inalterado).
   utilidade (área de fumaça/molotov) e validação ao vivo com input físico
   (Tier S #2) seguem pendentes. A release `v0.2.0` foi republicada a partir de
   `main` na publicação pública (ver seção Publicação).
+
+---
+
+## Publicação pública (31/12/2026)
+
+Higiene e republicação antes de abrir o repositório:
+
+- **Histórico reescrito:** `git filter-repo --replace-text` substituiu o nome de
+  usuário local do Windows pelo placeholder `user` nos 11
+  `docs/validation/*.shots.json` em todos os 23 commits; varredura de
+  `git log --all -p --binary` e da árvore de `main` resultou em 0 ocorrências;
+  os SHAs de `main` e `feat/internal-addons` mudaram. A branch
+  `feat/internal-addons` (addons internos F0–F3) foi removida do remoto público
+  e mantida apenas local; o remoto agora expõe `main` e a tag `v0.2.0`.
+- **Tag/release:** a release `v0.2.0` anterior (tag original `f8d73cd` →
+  `6363843` após a reescrita; `latest.json` de 926 B com BOM UTF-8; instalador
+  anterior ao S2.1.1) foi apagada e recriada a partir de `main` em `2cc5c90`
+  (tag `v0.2.0`, objeto de tag `dacd3cd`) com `ONZ-Setup-0.2.0.exe`, `.sig` e
+  `latest.json` novos. `main` inclui também `c3148ae` (docs/CI/higiene:
+  `.github/workflows/ci.yml`, `.gitignore` com padrões de segredos/configs
+  locais, docs de release/updater atualizadas).
+- **Chave do updater rotacionada:** a senha da chave minisign anterior não
+  estava disponível; novo par foi gerado com a pubkey embutida em
+  `hub/src-tauri/tauri.conf.json` (key id `6150F60FC6D1E4E3`; `pubkey` do
+  config == `hub_updater.key.pub`). Chave privada criptografada e senha ficam em
+  `%LOCALAPPDATA%\onz\keys\` fora do repo; as chaves antigas ficaram como `.old`
+  apenas localmente. Instalações da release anterior (privada) precisam usar
+  este instalador para receber updates futuros.
+- **Pacote `-SignUpdate` (31/12):** build C++ + hub (`npm run build` Tauri
+  `--no-bundle`) + stage + ISCC OK; `ONZ-Setup-0.2.0.exe` 5 882 291 B sha256
+  `828677C576FB43E8B19881A07B93A79AA3728BAE56447E86DE11E0C661ED3965`;
+  `.sig` 424 B sha256
+  `166837A77536AF51B4B6A53F9A2FCBE3AA2585C644215B65082827279C2B811F`;
+  `latest.json` 922 B sha256
+  `86B2671DEE454DF2AD88FA837BEAF39CC0945F9BABEF1D0CEB015656F9871D97`,
+  UTF-8 sem BOM (`7B 0D 0A`), `version=0.2.0`, URL
+  `https://github.com/pomoudoro/onz/releases/download/v0.2.0/ONZ-Setup-0.2.0.exe`;
+  assinatura do manifesto == `.sig`; assinatura minisign verificada
+  criptograficamente (Ed25519 sobre Blake2b-512 do instalador) contra a pubkey
+  embutida; key id `e3e4d1c60ff65061` == pubkey.
+- **Canal público anônimo:** com o repo público, `GET` anônimo (sem token) de
+  `https://github.com/pomoudoro/onz/releases/latest/download/{latest.json,ONZ-Setup-0.2.0.exe.sig,ONZ-Setup-0.2.0.exe}`
+  → HTTP 200; digests baixados == locais; `latest.json` sem BOM (início
+  `7B 0D 0A`). O endpoint está ativo para o updater Tauri; o download/instalação
+  automática de uma versão futura pela UI não foi exercitado (versão atual
+  `0.2.0` == manifesto).
+- **Instalação silenciosa:** `ONZ-Setup-0.2.0.exe /VERYSILENT ... /DIR=<temp>
+  /CURRENTUSER` exit 0; 13 arquivos instalados (+ `unins000.dat`/`.exe`),
+  `onz-core 0.2.0`, `onz-hub.exe` == stage == `target\release` (sha256
+  `A3E7A15D…`), `--dry-run --preset casual --duration 2` no instalado 250
+  ticks/0 falhas/0 sends (attach ok pid 36528, acesso 0x1010); desinstalação
+  exit 0 removeu o diretório.
+- **Verificação final (`main` `2cc5c90`):** `cmake --build --preset
+  x64-release` exit 0; `ctest` 1/1 PASS; `onz_tests.exe` PASS; `cargo test
+  --release` 8/8 PASS; `node --check hub/ui/app.js` exit 0; `python
+  tools\hardening_audit.py --static-only --no-net` **clean** (core 892 416 B
+  sha256 `579fa745…`, panel 1 398 272 B `08045768…`, hub 14 342 144 B
+  `a3e7a15d…`, 51 fontes, 0 imports/APIs proibidos, 0 URLs desconhecidas);
+  `build_offsets.py --verify --quiet` OK (19 globais + 71 campos).
+- **CI (GitHub Actions):** workflow `CI` em `.github/workflows/ci.yml`
+  (`push` em `main` e `pull_request`;
+  `https://github.com/pomoudoro/onz/actions/workflows/ci.yml`) — jobs
+  `C++ build, tests and hardening` e `Hub Rust tests and UI syntax` concluíram
+  com `success`; o badge do README aponta para esse workflow.
+- **Limite desta rodada:** `onz-core --verify --soak 1` não passou no CS2 aberto
+  (pid 36528): gate de disco/runtime OK (build 27459479, `signOnState=6`), mas o
+  smoke S1.4 falhou nos itens 2/4/5/6 (`controller ou pawn nulo/invalido`, sem
+  pawns válidos — jogo sem bots/partida ativa no momento); o dry-run de 2 s no
+  pacote instalado passou 250 ticks/0 falhas. A validação ao vivo de
+  mira/triggerbot segue a da S2.3.
