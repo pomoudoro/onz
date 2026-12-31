@@ -38,7 +38,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYwRjU0RUU3QzExRUVGQUUKUldTdTd4N0I1MDcxOEl3MjhRazlicXRtZFZyWTNQalJRZEVXMUFPd0tVQ2FlUVZnaHQzM1VqOEoK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYxNTBGNjBGQzZEMUU0RTMKUldUajVOSEdEL1pRWVNYZTBVZlAvQVNESDBEeE9aS3hkVy96cXZ3eTRLRGZWcHgzeVI5dkQxdUkK",
       "endpoints": [
         "https://github.com/pomoudoro/onz/releases/latest/download/latest.json"
       ]
