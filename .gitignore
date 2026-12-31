@@ -16,9 +16,21 @@ __pycache__/
 # local/runtime
 /config/local.json
 /config/local.json.bak
+/config/addons.json
+/config/addons.json.tmp
+/config/hub.json
+/config/hub.json.tmp
 /logs/
 /stats/
 *.log
+
+# secrets (chaves ficam fora do repo por padrao)
+*.key
+*.pem
+*.pfx
+*.p12
+.env
+.env.*
 
 # hub / release artifacts
 /hub/node_modules/

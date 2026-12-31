@@ -315,7 +315,7 @@ na de 8 s), com `weapon_ticks` em 100% dos ticks na classe armada
 Entrega `onz-hub` (Tauri 2 + UI estática), parada graciosa por `--stop-event` no
 core, feed de offsets Ed25519, updater Tauri assinado (minisign) e instalador
 Inno Setup per-user `ONZ-Setup-0.2.0.exe`. Arquitetura, comandos e limites em
-[docs/hub.md](docs/hub.md).
+[hub.md](hub.md).
 
 - **Core/parada graciosa:** `--verify --soak 2` no build 0.2.0 → gate disco/runtime
   ok, 7/7 PASS, `SMOKE OK`. Evento nomeado sinalizado em `--dry-run --duration 20
@@ -351,15 +351,15 @@ Inno Setup per-user `ONZ-Setup-0.2.0.exe`. Arquitetura, comandos e limites em
 - **Onboarding/instalação visual:** `hub-s2.3-installed.png` mostra o hub
   instalado com raiz temp, CS2 aberto, build 27459479 e config v3 resumida
   (`fov 8° · rcs on · scope auto · trigger off`).
-- **Limites:** na S2.3 não havia release no repo privado, então o check do updater
-  retornou a mensagem honesta `sem atualização acessível no canal de releases:
-  Could not fetch a valid release JSON from the remote`; a release `v0.2.0` foi
-  publicada depois (ver seção S2.1), mas o GET anônimo do `latest.json` segue
-  404 e o asset publicado saiu com BOM UTF-8 (gerador corrigido no S2.1.1). O
-  fluxo real `latest.json → download verificado → Inno silencioso` não foi
-  exercitado ponta a ponta (só as peças: assinatura, `latest.json`, instalador
-  silencioso). Cliques no tray e input ao vivo via hub (CS2 focado) não foram
-  exercitados nesta rodada.
+- **Limites (estado da S2.3):** na S2.3 o repositório ainda era privado e não
+  havia release pública, então o check do updater retornou a mensagem honesta
+  `sem atualização acessível no canal de releases: Could not fetch a valid
+  release JSON from the remote`; a release `v0.2.0` foi republicada depois no
+  repositório público (ver seção Publicação no fim deste documento). O fluxo
+  real `latest.json → download verificado → Inno silencioso` não foi exercitado
+  ponta a ponta (só as peças: assinatura, `latest.json`, instalador silencioso).
+  Cliques no tray e input ao vivo via hub (CS2 focado) não foram exercitados
+  nesta rodada.
 
 ---
 
@@ -404,9 +404,9 @@ pelo backend Rust.
   continua pendente; o dry-run foi feito com o CS2 em partida (pid 17320,
   `signOnState=6`) sem envio de input.
 - **S2.4 do plano (hardening/auditoria estilo-VAC)** não foi executado neste lote.
-- **Updater/tray:** mesmos limites da S2.3 (repositório privado; a release
-  `v0.2.0` foi publicada depois, mas o GET anônimo retorna 404 e o `latest.json`
-  publicado tem BOM UTF-8; clique no tray não automatizado).
+- **Updater/tray:** o endpoint público, o `latest.json` sem BOM e a assinatura
+  foram conferidos na publicação (seção Publicação); o update automático para
+  uma versão futura pela UI e o clique no tray não foram automatizados.
 
 ---
 
@@ -689,7 +689,7 @@ on-air/stream-proof por F8. Arquitetura, abas, protocolo IPC e comandos em
 | Pacote (`package_release.ps1 -SignUpdate`) | build C++ + hub OK; stage 14 arquivos/15,87 MB; `ONZ-Setup-0.2.0.exe` 5 838 274 B (sha256 `6BD5A1AF522DB2A107A506516BBEA26F37D9C023E9AA50121F69468CB04A5B2C`); `.sig` + `dist\latest.json` com assinatura idêntica; hub do stage == release (`B9DCF5F4…`, inalterado); core/panel do stage == build (sha256 acima) |
 | Instalação silenciosa em diretório temp | exit 0; 15 arquivos; 4 presets; hub e painel == stage; `onz-core --version` 0.2.0; `--verify --soak 1` 7/7 PASS `SMOKE OK`; `--dry-run --preset casual --duration 2` 250 ticks/0 falhas/0 sends; desinstalação exit 0 removeu o diretório |
 | Sobre-instalação em `%LOCALAPPDATA%\Programs\ONZ` | exit 0; `config\local.json` (ainda v4 em disco) e `stats\last-session.json` preservados (sha256 `4E2D1E6D…` / `00C93FFA…` idênticos); binários, default e presets iguais ao stage; `onz-core --version` 0.2.0 |
-| Release GitHub v0.2.0 | publicada em `https://github.com/pomoudoro/onz/releases/tag/v0.2.0` (tag `v0.2.0` → `f8d73cd`) com `ONZ-Setup-0.2.0.exe` (5 838 274 B, digest sha256 `6bd5a1af…` = local), `ONZ-Setup-0.2.0.exe.sig` (424 B, sha256 `95aee300…`) e `latest.json` (926 B, sha256 `12c818a0…`); repo privado → GET anônimo de `/releases/latest/download/latest.json` retorna 404, então o updater ponta a ponta só funciona com o repo público (endpoint estático do Tauri não envia token) |
+| Release GitHub v0.2.0 (estado S2.1) | publicada em `https://github.com/pomoudoro/onz/releases/tag/v0.2.0` (tag `v0.2.0` → `6363843`, histórico reescrito) com `ONZ-Setup-0.2.0.exe` (5 838 274 B, digest sha256 `6bd5a1af…` = local), `ONZ-Setup-0.2.0.exe.sig` (424 B, sha256 `95aee300…`) e `latest.json` (926 B, sha256 `12c818a0…`); naquele momento o repo era privado e o GET anônimo retornava 404. A release foi republicada a partir de `main` na publicação pública (ver seção Publicação) |
 
 ## Correções achadas na validação
 
@@ -719,10 +719,11 @@ on-air/stream-proof por F8. Arquitetura, abas, protocolo IPC e comandos em
   salvar/aplicar pelo hub ou pelo painel.
 - **Stream-proof:** cobre captura por APIs do Windows (`WDA_EXCLUDEFROMCAPTURE`);
   captura por hardware externo não é coberta.
-- **Release/updater:** repo privado; a release `v0.2.0` existe mas o GET anônimo
-  do `latest.json` retorna 404 e o asset publicado tem BOM UTF-8 (gerador
-  corrigido no S2.1.1, pacote ainda não republicado). O fluxo
-  `latest.json → download → Inno` segue não exercitado ponta a ponta.
+- **Release/updater:** na publicação o repo ficou público, a release `v0.2.0`
+  foi republicada a partir de `main` com `latest.json` UTF-8 sem BOM e o
+  endpoint passou a responder 200 (ver seção Publicação). O fluxo
+  `latest.json → download → Inno` pela UI segue não exercitado ponta a ponta
+  contra uma versão futura.
 
 ---
 
@@ -785,10 +786,9 @@ Correções dos achados da revisão do S2.1 sem mudar escopo/contrato B1
 
 ## Limites
 
-- A release `v0.2.0` já publicada mantém o `latest.json` com BOM e o instalador
-  anterior às correções; o gerador corrigido não altera o asset publicado.
-  Republicar exige gerar/assinar novo pacote (`-SignUpdate`, chave privada) e
-  decidir sobre canal acessível (repo público ou endpoint autenticado).
+- Resolvido na publicação pública (31/12/2026): a release `v0.2.0` foi
+  republicada a partir de `main` com `latest.json` UTF-8 sem BOM e instalador
+  posterior às correções; o endpoint público está ativo (ver seção Publicação).
 - Sem validação ao vivo com mouse/teclado físicos (Tier S #2) nesta rodada; o
   smoke de UI/updater não foi repetido com clique no tray.
 
@@ -871,5 +871,5 @@ write/inject/hook; `SendInput` inalterado).
   `Unknown` sem quebrar o scan.
 - **Fora do lote:** inventário/economia do time, radar/mini-mapa, labels de
   utilidade (área de fumaça/molotov) e validação ao vivo com input físico
-  (Tier S #2) seguem pendentes. A release `v0.2.0` publicada não foi
-  republicada.
+  (Tier S #2) seguem pendentes. A release `v0.2.0` foi republicada a partir de
+  `main` na publicação pública (ver seção Publicação).

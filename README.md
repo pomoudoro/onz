@@ -9,6 +9,8 @@
 
 **ONZ / CS2** · `de primeira.` · cheat externo **read-only** com mira por input humanizado.
 
+[![CI](https://github.com/pomoudoro/onz/actions/workflows/ci.yml/badge.svg)](https://github.com/pomoudoro/onz/actions/workflows/ci.yml)
+
 > Licença: **GPL-3.0** · build alvo: `27459479` (Patch 1.42.0.2, 16/12/2026)
 > Escopo v0.2 (S2): leitura externa read-only + mira humanizada + RCS/scope/triggerbot + hub/instalador. Sem escrita em memória, sem injeção, sem hook, sem driver.
 
@@ -23,7 +25,7 @@
 
 ## Começar aqui
 
-1. Instale `dist\ONZ-Setup-0.2.0.exe` (per-user em `%LOCALAPPDATA%\Programs\ONZ`, sem admin) ou rode `hub\src-tauri\target\release\onz-hub.exe` a partir do repo.
+1. Baixe o instalador na página de [Releases](https://github.com/pomoudoro/onz/releases/latest) (per-user em `%LOCALAPPDATA%\Programs\ONZ`, sem admin) — ou compile com `.\tools\package_release.ps1` e rode `dist\ONZ-Setup-0.2.0.exe`; também é possível rodar `hub\src-tauri\target\release\onz-hub.exe` após o build.
 2. Abra o **ONZ Hub**: na aba **Início** só fica expandido o passo ativo; cards concluídos, parados ou offline viram uma linha compacta (título + resumo + badge) e expandem com um clique — ou sozinhos quando o estado muda (CS2 aberto, sessão anexada, atualização disponível).
 3. Abra o CS2 e clique em **Jogar agora (anexar)** no hero. Em **Configuração** ajuste mira/humanizer/RCS/scope/triggerbot, escolha um preset e configure as teclas em **Teclas & panic**.
 4. Teclas padrão: mira `xbutton2` (`hold`), triggerbot `xbutton1` (`hold`) e panic `end`. Em **Teclas & panic**, clique em **Capturar** e aperte a tecla/botão (o backend Rust lê `GetAsyncKeyState`; os botões laterais `XButton1`/`XButton2` do mouse funcionam); `Esc` ou **Cancelar** cancela, e clique esquerdo/direito do mouse são reservados. Também dá para digitar direto: `xbutton1/2` (`x1/x2/mouse4/mouse5`), `mbutton`, `end/home/insert/delete/pgup/pgdn/pause/scroll/capslock/numlock/tab/space/enter/esc/backspace`, setas (`up/down` e `up_arrow/down_arrow/left_arrow/right_arrow`), `shift/ctrl/alt` (+ `l/r`), `f1..f16`, letras e dígitos; `always` só vale em modo `always` (e não no panic). **Restaurar padrão** repõe as binds do `default.json` no formulário; **Salvar e aplicar** grava em `config\local.json`.
@@ -84,6 +86,7 @@ hub/                                 onz-hub (Tauri 2): UI estática + backend R
 installer/onz.iss                     instalador Inno Setup per-user (sem admin)
 tools/package_release.ps1             build + stage + ISCC + assinatura minisign/latest.json
 tools/sign_offsets_feed.py            manifesto Ed25519 do feed de offsets
+.github/workflows/ci.yml              CI (Windows): build C++, testes C++, testes Rust do hub e hardening estático
 docs/offsets.md                      pipeline/REA dos offsets da build
 docs/hub.md                          arquitetura do hub, feed assinado, updater, instalador e evidências
 docs/panel.md                        arquitetura do painel ImGui/D3D11, abas, protocolo IPC e limites (S2.1)
@@ -133,19 +136,19 @@ limitações em [docs/hub.md](docs/hub.md).
 
 ### Hub e instalador
 
-Instale `dist\ONZ-Setup-0.2.0.exe` (per-user em `%LOCALAPPDATA%\Programs\ONZ`, sem
-admin) ou rode `hub\src-tauri\target\release\onz-hub.exe` após o build. Fluxo da UI:
+Instale o pacote da página de [Releases](https://github.com/pomoudoro/onz/releases/latest)
+(per-user em `%LOCALAPPDATA%\Programs\ONZ`, sem admin) ou rode
+`hub\src-tauri\target\release\onz-hub.exe` após o build. Fluxo da UI:
 **01 Instalação** (detecta `bin\onz-core.exe`/`bin\onz-panel.exe`/offsets) →
 **02 Checar build** (`onz-core --version` + `--attach` read-only; gate de disco +
 runtime) → **Sincronizar offsets** (incluídos da build 27459479 ou feed Ed25519) →
 **03 CS2** → **04 Jogar agora** (anexa core + overlay; desanexar/fechar pelo
 tray sinaliza `--stop-event` e solta os botões). **05 Atualizações** consulta o
-updater assinado do Tauri 2 (GitHub Releases `latest.json`; a release `v0.2.0`
-existe no repo privado, mas o endpoint público responde 404 para clientes sem
-token, então a UI informa "sem canal" e os offsets incluídos seguem funcionando.
-O `latest.json` publicado saiu com BOM UTF-8 e o instalador `v0.2.0` antecede as
-correções do S2.1.1; o gerador foi corrigido para UTF-8 sem BOM e um novo pacote
-assinado precisa ser republicado para o updater funcionar ponta a ponta).
+updater assinado do Tauri 2 no canal público do GitHub Releases
+(`releases/latest/download/latest.json`), em UTF-8 sem BOM; a release `v0.2.0`
+publica o instalador, `.sig` e o manifesto assinado, e o canal fica pronto para
+as próximas versões. Se o endpoint falhar, a UI informa "sem canal" e os offsets
+incluídos seguem funcionando.
 
 Na aba **Início**, os cards 01–05 usam divulgação progressiva: instalação ok,
 build ok, sessão parada e atualizações sem canal ficam recolhidos numa linha
@@ -360,9 +363,10 @@ hub instalado: `check_build` **runtime ok**, anexar deixou core+panel vivos
 (`attach ok`, `acesso 0x1010`, `signOnState=6`), desanexar logou
 `parada ........ solicitada pelo hub; soltando botoes` e encerrou a sessão com
 0 falhas de leitura; desinstalação silenciosa removeu o diretório por completo.
-O updater contra release pública e cliques no tray não foram exercitados (repo
-privado; a release `v0.2.0` foi publicada depois, mas o GET anônimo do
-`latest.json` retorna 404); detalhes, capturas e limites em [docs/hub.md](docs/hub.md).
+O endpoint público do updater, o `latest.json` sem BOM e a assinatura minisign
+foram conferidos na publicação; o download/instalação automática de uma versão
+futura pela UI e cliques no tray não foram automatizados; detalhes, capturas e
+limites em [docs/hub.md](docs/hub.md).
 
 Validação dos refinamentos v0.2/config v4 (30/12/2026, detalhes em
 [docs/checklist-melhorias.md](docs/checklist-melhorias.md)): testes C++ **9
@@ -478,11 +482,11 @@ stage 14 arquivos/15,87 MB, `ONZ-Setup-0.2.0.exe` 5 838 274 B (sha256
 `6BD5A1AF522DB2A107A506516BBEA26F37D9C023E9AA50121F69468CB04A5B2C`), `.sig` +
 `latest.json` com assinatura idêntica; temp install 15 arquivos, `--verify --soak
 1` 7/7 PASS `SMOKE OK`, dry-run 250 ticks/0 falhas, uninstall ok; sobre-instalação
-preservou `config\local.json` e `stats\last-session.json`. Release GitHub
-`v0.2.0` publicada com o instalador, `.sig` e `latest.json` (digests conferem
-com os locais); como o repo é privado, o GET anônimo do `latest.json` retorna
-404 e o updater só roda ponta a ponta com o repo público. Limites: WORLD é
-placeholder do S2.2; UI testada com input sintético (sem sessão física).
+preservou `config\local.json` e `stats\last-session.json`. A release GitHub
+`v0.2.0` foi republicada a partir de `main` com o instalador, `.sig` e
+`latest.json` UTF-8 sem BOM (digests conferem com os locais); o endpoint público
+responde 200 e o updater usa esse canal. Limites: WORLD é placeholder do S2.2;
+UI testada com input sintético (sem sessão física).
 
 Correções S2.1.1 pós-revisão (30/12/2026): `latest.json` passou a ser gravado em
 UTF-8 sem BOM (conferido em Windows PowerShell 5.1: início `7B 0D 0A`, sem
@@ -501,10 +505,9 @@ UI classifica `updater indisponível`/`falha ao consultar atualização` como
 target, scope, ipc, stats`); `cargo test --release` **8/8**; `npm run build`
 (Tauri `--no-bundle`) ok; hardening `--static-only` **clean** (51 fontes);
 offsets `--verify` OK (19 globais + 51 campos); `onz-core --verify --soak 1`
-7/7 PASS `SMOKE OK`. O asset `latest.json` da release `v0.2.0` já publicada
-continua com BOM e o instalador publicado antecede estas correções; republicar
-depende de gerar/assinar novo pacote e de decidir o canal (repo público ou
-endpoint autenticado). Detalhes em [docs/validation.md](docs/validation.md).
+7/7 PASS `SMOKE OK`. O asset `latest.json` e o instalador da release `v0.2.0`
+foram republicados a partir de `main` com estas correções e sem BOM; o canal
+público do updater está ativo. Detalhes em [docs/validation.md](docs/validation.md).
 
 S2.2 WORLD (30/12/2026): offsets WORLD promovidos pelo pipeline
 (`GlobalVars.curtime` 0x30 e `CEntityIdentity.m_designerName` 0x20 manuais +

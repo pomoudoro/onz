@@ -199,11 +199,13 @@ Fora do lote: hardening/auditoria estilo-VAC (S2.4 do plano) e pesquisa S3.
   unitários C++ e pelo dry-run (sem `SendInput`); não houve nova sessão offline
   com cliques reais nesta rodada. A validação ao vivo de mira/RCS/scope/
   triggerbot continua sendo a S2.3 em [validation.md](validation.md).
-- **S2.4 do plano (hardening/auditoria estilo-VAC):** não executado — pendente.
-- **Updater ponta a ponta / tray:** mesmos limites de [hub.md](hub.md) — a
-  release `v0.2.0` foi publicada no repo privado, mas o GET anônimo retorna 404
-  e o `latest.json` publicado saiu com BOM UTF-8 (gerador corrigido no S2.1.1;
-  pacote ainda não republicado).
+- **S2.4 do plano (hardening/auditoria estilo-VAC):** executado no lote S2.4
+  (seção abaixo).
+- **Updater ponta a ponta / tray:** na publicação o endpoint público passou a
+  responder 200 com `latest.json` UTF-8 sem BOM e o instalador foi republicado a
+  partir de `main`; o download/instalação automática pela UI e o clique no tray
+  seguem não automatizados (detalhes em [hub.md](hub.md) e na seção Publicação
+  de [validation.md](validation.md)).
 - **FACEIT/GC:** fora do B1 usermode; o plano de pesquisa 2PC/HID é separado.
 
 ---
@@ -329,10 +331,9 @@ session stats no HUD, toggle on-air/stream-proof por tecla e IPC named pipe
 - **WORLD:** a aba existe no layout com os dados reais que o core já publica
   (fase/local/alvo) e o escopo do S2.2; nenhum dado ou botão é simulado.
   Bomb timer/defuse, granadas, inventário e economia continuam no S2.2.
-- **Release GitHub:** `v0.2.0` publicada com `ONZ-Setup-0.2.0.exe`, `.sig` e
-  `latest.json` (digests conferem). O repo segue privado; o GET anônimo do
-  `latest.json` retorna 404, então o updater ponta a ponta só funciona com o
-  repo público (endpoint estático do Tauri não envia token).
+- **Release GitHub:** `v0.2.0` republicada na publicação pública com
+  `ONZ-Setup-0.2.0.exe`, `.sig` e `latest.json` UTF-8 sem BOM (digests conferem);
+  o endpoint público responde 200 e o repo é público.
 - **Limites:** validação de UI usou input sintético (Insert/clique/F8) apenas
   como smoke; a sessão ao vivo com mouse/teclado físicos (Tier S #2) segue
   pendente. `local.json` instalado continua v4 em disco (migra em memória).
@@ -358,9 +359,9 @@ Verificação: `ctest` 1/1 (9 grupos PASS, inclui `stats` e novos clamps/rebuild
 --soak 1` 7/7 PASS `SMOKE OK`. Evidência completa em
 [validation.md](validation.md) seção S2.1.1.
 
-Limites: a release `v0.2.0` publicada mantém o `latest.json` com BOM e o
-instalador pré-correções (republicar exige novo pacote assinado e decisão sobre
-canal público/autenticado); sem validação ao vivo com input físico nesta rodada.
+Resolvido na publicação pública: a release `v0.2.0` foi republicada a partir de
+`main` com `latest.json` UTF-8 sem BOM e instalador pós-correções; sem validação
+ao vivo com input físico nesta rodada.
 
 ---
 
@@ -395,5 +396,6 @@ o contrato B1 read-only. Detalhes em [docs/panel.md](panel.md) e
   owner válido são ignorados.
 - **Limites:** a partida observada não tinha C4 plantada (`m_bMapHasBombTarget=0`,
   `dwPlantedC4` nulo) nem granadas/dormant=1; C4/defuse/granadas/dormant foram
-  validados por schema + teste sintético `world`. Input físico (Tier S #2),
-  inventário/economia/radar e republicação da release `v0.2.0` seguem pendentes.
+  validados por schema + teste sintético `world`. Input físico (Tier S #2) e
+  inventário/economia/radar seguem pendentes; a release `v0.2.0` foi republicada
+  na publicação pública (31/12/2026).

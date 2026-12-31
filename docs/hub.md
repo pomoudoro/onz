@@ -77,7 +77,7 @@ prova, override humano, segurança, visibilidade, ossos + log).
   `parada · CS2 aberto, pronto para anexar` ou `parada · sem core/overlay`);
   **Atualizações** expande só quando há versão disponível, e o estado
   `unreachable` (mensagens `sem atualização acessível`, `updater indisponível`
-  ou `falha ao consultar atualização`, por 404 no endpoint privado ou falha do
+  ou `falha ao consultar atualização`, por erro HTTP/rede no endpoint ou falha do
   plugin) colapsa para `sem canal` + `canal offline · offsets locais seguem valendo`.
   Transições de estado (CS2 abriu, anexou, update apareceu) descartam o
   expandir/recolher manual anterior e reabrem/fecham sozinhas. **Atividade**
@@ -216,18 +216,15 @@ $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "<senha>"
 .\tools\package_release.ps1 -SignUpdate
 ```
 
-> **Limite atual:** o repositório `pomoudoro/onz` é privado. A release `v0.2.0`
-> foi publicada em 30/12/2026 com `ONZ-Setup-0.2.0.exe`, `.sig` e `latest.json`,
-> mas o GET anônimo do endpoint retorna 404 (o updater estático do Tauri não
-> envia token); a UI mostra "sem canal" e os offsets incluídos continuam
-> funcionando. Além disso, o `latest.json` publicado saiu com BOM UTF-8 (o
-> `Set-Content -Encoding utf8` do Windows PowerShell 5.1 grava BOM e o
-> `serde_json`/updater rejeita) e o instalador `v0.2.0` antecede as correções do
-> S2.1.1; o gerador em `tools/package_release.ps1` já grava UTF-8 sem BOM, mas
-> republicar exige gerar e assinar um novo pacote (`-SignUpdate`). Para ativar
-> updates em produção também é preciso um canal acessível ao cliente (repositório
-> público ou endpoint autenticado). O check/instalação contra uma release
-> pública real segue não exercitado; o que foi verificado está nas evidências.
+> **Canal público:** o repositório `pomoudoro/onz` e a release `v0.2.0` são
+> públicos. O `latest.json` é gravado em UTF-8 sem BOM pelo gerador
+> (`tools/package_release.ps1 -SignUpdate`), o instalador `v0.2.0` foi gerado a
+> partir de `main` após as correções do S2.1.1 e o endpoint
+> `releases/latest/download/latest.json` responde 200 sem token. Foram
+> conferidos o manifesto, a assinatura minisign contra a pubkey embutida, o
+> `.sig` e o instalador silencioso; o download/instalação automática de uma
+> versão futura pela UI do updater não foi exercitado ponta a ponta (a versão
+> atual é a mesma do manifesto).
 
 ## Instalador Inno Setup
 
@@ -303,7 +300,7 @@ cargo test --release --manifest-path hub\src-tauri\Cargo.toml verifies_manifest
 | Hub instalado: `check_build` com CS2 em partida (pid 17320) | `build validada em runtime: Build 27459479 validada em disco + runtime (attach read-only ok)` — ver `docs/validation/hub-s2.3-installed-build.png` |
 | Hub instalado: anexar | `onz-core` + `onz-panel` vivos; core logou `attach ....... ok pid 17320`, `acesso 0x1010`, `runtime gate . build ok signOnState=6`, `modo=live`, guarda de foco; UI `ANEXADO` — ver `hub-s2.3-attached.png` |
 | Hub instalado: desanexar | core logou `parada ........ solicitada pelo hub; soltando botoes`, encerrou sessão de 24,6 s/3070 ticks/0 falhas de leitura, 0 sends (CS2 desfocado/suprimido), gravou stats; core e panel encerrados, hub permaneceu |
-| Hub: verificar atualização | release `v0.2.0` publicada no repo privado, mas GET anônimo do `latest.json` retorna 404 → mensagem honesta `sem atualização acessível no canal de releases: Could not fetch a valid release JSON from the remote` (estado `unreachable`/`sem canal`) |
+| Hub: verificar atualização (estado S2.3, antes da publicação) | na S2.3 o repo era privado e o GET anônimo do `latest.json` retornava 404 → mensagem honesta `sem atualização acessível no canal de releases: Could not fetch a valid release JSON from the remote` (estado `unreachable`/`sem canal`); após a publicação o endpoint responde 200 (ver seção de publicação em `validation.md`) |
 | Desinstalação silenciosa | exit 0; diretório de instalação removido por completo (incluindo `stats/`, sem `local.json` no teste) |
 | Hub v0.2: `ctest` + `cargo test` + `npm run build` (30/12) | `ctest` 1/1 (`onz_core_tests`, 7 grupos, inclui `up_arrow`/`down_arrow`/`left_arrow`/`right_arrow`), `cargo test --release` **8/8 PASS** com `ONZ_TEST_SIGNED_MANIFEST` (inclui validação de setas com underscore), `node --check hub/ui/app.js` exit 0 e hub rebuildado |
 | Hub v0.2: captura de teclas (input sintético `mouse_event`/`keybd_event` com o hub em foco) | `xbutton2` manteve o campo e acendeu dirty; `h` capturou no triggerbot; `Esc` cancelou sem alterar; clique esquerdo em área neutra devolveu `reserved` com toast; **Restaurar padrão** voltou `xbutton1`; **Descartar mudanças** abriu o modal e restaurou o formulário; log registrou os motivos de captura |
@@ -344,13 +341,12 @@ cargo test --release --manifest-path hub\src-tauri\Cargo.toml verifies_manifest
 
 ### Limites do que foi verificado
 
-- **Updater ponta a ponta:** o download/instalação via `latest.json` de uma
-  release pública não foi exercitado. A release `v0.2.0` existe no repo privado,
-  mas o GET anônimo retorna 404 e o `latest.json` publicado tem BOM UTF-8
-  (gerador corrigido no S2.1.1; pacote ainda não republicado). Foram
-  verificados: pubkey ↔ par de chaves, assinatura do instalador (`--app-version`),
-  gravação UTF-8 sem BOM do `latest.json` em Windows PowerShell 5.1, formato do
-  `latest.json`, e o instalador Inno silencioso que o fluxo executa.
+- **Updater ponta a ponta:** o endpoint público, o `latest.json` UTF-8 sem BOM,
+  a assinatura minisign contra a pubkey embutida, o `.sig` e o instalador Inno
+  silencioso foram verificados. O download/instalação automática de uma versão
+  futura disparado pela UI do updater não foi exercitado ponta a ponta porque a
+  versão atual (`0.2.0`) é a mesma do manifesto; o canal está pronto para a
+  próxima versão.
 - **Tray:** o menu/ícone compila e o app roda sem erro, mas clique nos itens do
   tray não foi automatizado; anexar/desanexar foi exercitado pela UI.
 - **Input ao vivo pelo hub:** no teste de anexar pelo hub o CS2 estava
